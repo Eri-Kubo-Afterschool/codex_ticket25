@@ -1,0 +1,1777 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>アンケート分析ダッシュボード — 放課後NPOアフタースクール</title>
+  <link href="https://fonts.googleapis.com/css2?family=BIZ+UDPGothic:wght@400;700&display=swap" rel="stylesheet">
+  <script src="https://cdn.plot.ly/plotly-2.27.0.min.js"></script>
+  <script src="https://unpkg.com/vis-network@9.1.9/standalone/umd/vis-network.min.js"></script>
+  <script src="https://unpkg.com/react@18.3.1/umd/react.development.js" integrity="sha384-hD6/rw4ppMLGNu3tX5cjIb+uRZ7UkRJ6BPkLpg4hAu/6onKUg4lLsHAs9EBPT82L" crossorigin="anonymous"></script>
+  <script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js" integrity="sha384-u6aeetuaXnQ38mYT8rp6sbXaQe3NL9t+IBXmnYxwkUI2Hw4bsp2Wvmx4yRQF1uAm" crossorigin="anonymous"></script>
+  <script src="https://unpkg.com/@babel/standalone@7.29.0/babel.min.js" integrity="sha384-m08KidiNqLdpJqLq95G/LEi8Qvjl/xUYll3QILypMoQ65QorJ9Lvtp2RXYGBFj1y" crossorigin="anonymous"></script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { height: 100%; }
+    body {
+      font-family: 'BIZ UDPGothic', 'BIZ UDP Gothic', sans-serif;
+      font-size: 13px;
+      color: #1A1A2E;
+      background: #F5F7FA;
+    }
+    #root { height: 100%; }
+    select, button, input { font-family: inherit; }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #F5F7FA; }
+    ::-webkit-scrollbar-thumb { background: #D0D5DD; border-radius: 3px; }
+    /* 印刷 / PDF出力 */
+    @media print {
+      /* @page はPDF設定モーダルから動的に注入。デフォルトフォールバック */
+      @page { size: A4 landscape; margin: 10mm 14mm; }
+      [data-no-print], .twk-panel { display: none !important; }
+      header { position: static !important; box-shadow: none !important; }
+      footer { position: static !important; }
+      * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+      body { background: #FFF !important; }
+      #root { height: auto !important; }
+      main { padding: 6px 0 !important; overflow: visible !important; flex: none !important; }
+      /* すべてのタブはデフォルト非表示。PDF設定CSSで選択タブのみ表示 */
+      [data-tab] { display: none !important; }
+      /* グラフカード（タイトル＋グラフ本体）を必ず同一ページ内に収める */
+      [data-chart-id] { break-inside: avoid; page-break-inside: avoid; display: block; }
+      #chart-choropleth { height: 280px !important; }
+    }
+    @media (max-width: 767px) {
+      #mobile-warning { display: flex !important; }
+      #root { display: none; }
+    }
+    @keyframes shimmer {
+      0% { background-position: -500px 0; }
+      100% { background-position: 500px 0; }
+    }
+  </style>
+</head>
+<body>
+  <div id="mobile-warning" style="display:none; position:fixed; inset:0; background:#F5F7FA; align-items:center; justify-content:center; flex-direction:column; gap:12px; text-align:center; padding:24px; z-index:999;">
+    <svg width="48" height="48" viewBox="0 0 48 48" fill="none">
+      <rect x="14" y="4" width="20" height="40" rx="4" stroke="#23B5AE" stroke-width="2" fill="none"/>
+      <circle cx="24" cy="38" r="2" fill="#23B5AE"/>
+    </svg>
+    <p style="font-size:15px; font-weight:700; color:#1A1A2E;">PC・タブレット横向きでのご利用を推奨します</p>
+    <p style="font-size:12px; color:#6B7280;">本ダッシュボードはスマートフォンには対応していません。</p>
+  </div>
+
+  <div id="root"></div>
+
+  <!-- ===== データ ===== -->
+  <script>
+// サンプルデータ — アンケート分析ダッシュボード
+
+const PREFECTURES = [
+  '北海道','青森','岩手','宮城','秋田','山形','福島',
+  '茨城','栃木','群馬','埼玉','千葉','東京','神奈川',
+  '新潟','富山','石川','福井','山梨','長野','岐阜','静岡','愛知',
+  '三重','滋賀','京都','大阪','兵庫','奈良','和歌山',
+  '鳥取','島根','岡山','広島','山口',
+  '徳島','香川','愛媛','高知',
+  '福岡','佐賀','長崎','熊本','大分','宮崎','鹿児島','沖縄',
+];
+
+const REGION_PREF_MAP = {
+  '北海道':    ['北海道'],
+  '東北':      ['青森','岩手','宮城','秋田','山形','福島'],
+  '関東':      ['茨城','栃木','群馬','埼玉','千葉','東京','神奈川'],
+  '中部':      ['新潟','富山','石川','福井','山梨','長野','岐阜','静岡','愛知'],
+  '近畿':      ['三重','滋賀','京都','大阪','兵庫','奈良','和歌山'],
+  '中国・四国':['鳥取','島根','岡山','広島','山口','徳島','香川','愛媛','高知'],
+  '九州・沖縄':['福岡','佐賀','長崎','熊本','大分','宮崎','鹿児島','沖縄'],
+};
+
+const SURVEYS = [
+  { id: 'S2024Q4', label: '2024年度 第4四半期', date: '2024-12' },
+  { id: 'S2024Q3', label: '2024年度 第3四半期', date: '2024-09' },
+  { id: 'S2024Q2', label: '2024年度 第2四半期', date: '2024-06' },
+  { id: 'S2024Q1', label: '2024年度 第1四半期', date: '2024-03' },
+  { id: 'S2023Q4', label: '2023年度 第4四半期', date: '2023-12' },
+];
+
+const QUESTIONS = [
+  '施設・設備の環境','スタッフの対応・接遇','プログラムの質・内容','安全管理・危機対応',
+  '保護者とのコミュニケーション','地域・学校との連携','子どもの成長支援','情報共有・透明性',
+];
+
+const REGIONS = ['北海道','東北','関東','中部','近畿','中国・四国','九州・沖縄'];
+
+const SURVEY_SCORES = {
+  'S2024Q4': {
+    totalResponses: 342, responseRate: 87.2, avgSatisfaction: 4.21, nps: 42,
+    questionScores: [4.3, 4.5, 4.1, 4.6, 3.9, 3.7, 4.4, 3.8],
+    regionScores: [4.0, 4.2, 4.3, 4.1, 4.4, 3.9, 4.2],
+    heatmap: [
+      [1.0,0.72,0.65,0.58,0.61,0.44,0.70,0.53],[0.72,1.0,0.78,0.63,0.80,0.52,0.75,0.66],
+      [0.65,0.78,1.0,0.55,0.68,0.60,0.82,0.58],[0.58,0.63,0.55,1.0,0.49,0.42,0.51,0.47],
+      [0.61,0.80,0.68,0.49,1.0,0.57,0.70,0.72],[0.44,0.52,0.60,0.42,0.57,1.0,0.55,0.48],
+      [0.70,0.75,0.82,0.51,0.70,0.55,1.0,0.61],[0.53,0.66,0.58,0.47,0.72,0.48,0.61,1.0],
+    ],
+    words: [
+      ['子どもたち',52],['プログラム',48],['スタッフ',45],['安心',40],['楽しい',38],['丁寧',35],
+      ['保護者',32],['連絡',30],['改善',28],['環境',26],['遊び',24],['学習',22],
+      ['友達',20],['成長',19],['安全',18],['充実',17],['笑顔',16],['先生',15],
+      ['課題',14],['コミュニケーション',13],['工夫',12],['活動',11],['施設',10],['満足',10],
+      ['支援',9],['創造',8],['体験',8],['挑戦',7],['感謝',7],['信頼',6],['期待',6],['交流',5],
+    ],
+    cooccurrence: {
+      nodes: [
+        {id:1,label:'子どもたち',size:30},{id:2,label:'スタッフ',size:25},{id:3,label:'プログラム',size:22},
+        {id:4,label:'安心',size:20},{id:5,label:'楽しい',size:18},{id:6,label:'保護者',size:16},
+        {id:7,label:'成長',size:15},{id:8,label:'環境',size:14},{id:9,label:'連絡',size:13},
+        {id:10,label:'丁寧',size:12},{id:11,label:'学習',size:11},{id:12,label:'安全',size:10},
+      ],
+      edges: [
+        {from:1,to:5,value:8},{from:1,to:7,value:7},{from:1,to:3,value:6},{from:2,to:4,value:9},
+        {from:2,to:10,value:7},{from:2,to:6,value:5},{from:3,to:5,value:6},{from:3,to:11,value:5},
+        {from:4,to:8,value:6},{from:4,to:12,value:8},{from:6,to:9,value:7},{from:7,to:11,value:5},
+        {from:8,to:12,value:6},{from:2,to:12,value:4},{from:1,to:2,value:5},{from:3,to:7,value:4},
+      ]
+    },
+    prefectureScores: {
+      '北海道':4.0,
+      '青森':4.1,'岩手':4.2,'宮城':4.3,'秋田':4.0,'山形':4.2,'福島':4.1,
+      '茨城':4.2,'栃木':4.1,'群馬':4.0,'埼玉':4.4,'千葉':4.3,'東京':4.5,'神奈川':4.4,
+      '新潟':4.0,'富山':4.1,'石川':4.2,'福井':4.1,'山梨':3.9,'長野':4.2,'岐阜':4.0,'静岡':4.2,'愛知':4.3,
+      '三重':4.2,'滋賀':4.3,'京都':4.5,'大阪':4.4,'兵庫':4.4,'奈良':4.3,'和歌山':4.1,
+      '鳥取':3.8,'島根':3.9,'岡山':4.0,'広島':4.1,'山口':3.9,'徳島':3.8,'香川':3.9,'愛媛':3.8,'高知':3.7,
+      '福岡':4.3,'佐賀':4.1,'長崎':4.2,'熊本':4.2,'大分':4.1,'宮崎':4.0,'鹿児島':4.1,'沖縄':4.4,
+    },
+  },
+  'S2024Q3': {
+    totalResponses: 318, responseRate: 81.4, avgSatisfaction: 4.08, nps: 35,
+    questionScores: [4.1, 4.3, 3.9, 4.4, 3.7, 3.5, 4.2, 3.6],
+    regionScores: [3.8, 4.0, 4.1, 3.9, 4.2, 3.7, 4.0],
+    heatmap: [
+      [1.0,0.68,0.61,0.54,0.57,0.40,0.66,0.49],[0.68,1.0,0.74,0.59,0.76,0.48,0.71,0.62],
+      [0.61,0.74,1.0,0.51,0.64,0.56,0.78,0.54],[0.54,0.59,0.51,1.0,0.45,0.38,0.47,0.43],
+      [0.57,0.76,0.64,0.45,1.0,0.53,0.66,0.68],[0.40,0.48,0.56,0.38,0.53,1.0,0.51,0.44],
+      [0.66,0.71,0.78,0.47,0.66,0.51,1.0,0.57],[0.49,0.62,0.54,0.43,0.68,0.44,0.57,1.0],
+    ],
+    words: [
+      ['子どもたち',44],['スタッフ',40],['プログラム',38],['安心',32],['楽しい',30],['保護者',28],
+      ['連絡',25],['環境',22],['成長',20],['改善',19],['施設',17],['学習',16],
+      ['安全',15],['丁寧',14],['友達',13],['体験',11],
+    ],
+    cooccurrence: {
+      nodes: [
+        {id:1,label:'子どもたち',size:28},{id:2,label:'スタッフ',size:23},{id:3,label:'プログラム',size:20},
+        {id:4,label:'安心',size:18},{id:5,label:'楽しい',size:16},{id:6,label:'保護者',size:14},
+        {id:7,label:'成長',size:13},{id:8,label:'環境',size:12},{id:9,label:'連絡',size:11},{id:10,label:'安全',size:10},
+      ],
+      edges: [
+        {from:1,to:5,value:7},{from:1,to:7,value:6},{from:2,to:4,value:8},{from:2,to:6,value:4},
+        {from:3,to:5,value:5},{from:4,to:8,value:5},{from:4,to:10,value:7},{from:6,to:9,value:6},
+        {from:1,to:2,value:4},{from:3,to:7,value:3},
+      ]
+    },
+    prefectureScores: {
+      '北海道':3.8,
+      '青森':3.9,'岩手':4.0,'宮城':4.1,'秋田':3.8,'山形':4.0,'福島':3.9,
+      '茨城':4.0,'栃木':3.9,'群馬':3.8,'埼玉':4.2,'千葉':4.1,'東京':4.3,'神奈川':4.2,
+      '新潟':3.8,'富山':3.9,'石川':4.0,'福井':3.9,'山梨':3.7,'長野':4.0,'岐阜':3.8,'静岡':4.0,'愛知':4.1,
+      '三重':4.0,'滋賀':4.1,'京都':4.3,'大阪':4.2,'兵庫':4.2,'奈良':4.1,'和歌山':3.9,
+      '鳥取':3.6,'島根':3.7,'岡山':3.8,'広島':3.9,'山口':3.7,'徳島':3.6,'香川':3.7,'愛媛':3.6,'高知':3.5,
+      '福岡':4.1,'佐賀':3.9,'長崎':4.0,'熊本':4.0,'大分':3.9,'宮崎':3.8,'鹿児島':3.9,'沖縄':4.2,
+    },
+  },
+};
+
+function getSurveyDelta(currentId, prevId) {
+  const c = SURVEY_SCORES[currentId];
+  const p = SURVEY_SCORES[prevId];
+  if (!c || !p) return null;
+  return {
+    totalResponses: c.totalResponses - p.totalResponses,
+    responseRate: (c.responseRate - p.responseRate).toFixed(1),
+    avgSatisfaction: (c.avgSatisfaction - p.avgSatisfaction).toFixed(2),
+    nps: c.nps - p.nps,
+    questionScores: c.questionScores.map((s, i) => (s - p.questionScores[i]).toFixed(2)),
+  };
+}
+  </script>
+
+  <!-- ===== 共通UIコンポーネント ===== -->
+  <script type="text/babel">
+const COLORS = {
+  green: '#23B5AE', yellow: '#FDD23E', orange: '#EE815C', red: '#B21700',
+  bg: '#F5F7FA', card: '#FFFFFF', border: '#E0E4EA', text: '#1A1A2E', sub: '#6B7280',
+};
+
+const commonLayout = {
+  font: { family: "'BIZ UDPGothic','BIZ UDP Gothic',sans-serif", size: 12, color: COLORS.text },
+  paper_bgcolor: '#FFFFFF', plot_bgcolor: '#FFFFFF',
+  margin: { t: 32, r: 16, b: 48, l: 48 },
+  colorway: [COLORS.green, COLORS.yellow, COLORS.orange, COLORS.text, COLORS.sub],
+  hoverlabel: { bgcolor: COLORS.text, font: { color: '#FFFFFF', size: 12 } },
+};
+const plotConfig = { displayModeBar: false, responsive: true };
+
+function KpiCard({ label, value, unit = '', delta, deltaLabel = '前期比', accent = COLORS.green }) {
+  const isPositive = parseFloat(delta) >= 0;
+  return (
+    <div style={{
+      background: COLORS.card, border: `1px solid ${COLORS.border}`,
+      borderLeft: `4px solid ${accent}`, borderRadius: 8, padding: 16,
+      boxShadow: '0 1px 3px rgba(0,0,0,0.08)', flex: 1, minWidth: 0,
+    }}>
+      <div style={{ fontSize: 13, color: COLORS.sub, marginBottom: 8 }}>{label}</div>
+      <div style={{ fontSize: 30, fontWeight: 700, color: COLORS.text, lineHeight: 1.1 }}>
+        {value}<span style={{ fontSize: 14, fontWeight: 400, marginLeft: 4 }}>{unit}</span>
+      </div>
+      {delta !== undefined && (
+        <div style={{ fontSize: 12, color: isPositive ? COLORS.green : COLORS.orange, marginTop: 6, display: 'flex', alignItems: 'center', gap: 4 }}>
+          <span>{isPositive ? '▲' : '▼'} {Math.abs(delta)}{unit}</span>
+          <span style={{ color: COLORS.sub }}>{deltaLabel}</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ChartCard({ title, children, style = {}, chartId }) {
+  return (
+    <div data-chart-id={chartId} style={{
+      background: COLORS.card, border: `1px solid ${COLORS.border}`,
+      borderRadius: 8, padding: '16px 20px', boxShadow: '0 1px 3px rgba(0,0,0,0.08)', ...style,
+    }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, paddingBottom: 10, borderBottom: `1px solid ${COLORS.border}` }}>
+        <span style={{ fontSize: 14, fontWeight: 600, color: COLORS.text }}>{title}</span>
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function SectionHeading({ children }) {
+  return <div style={{ fontSize: 16, fontWeight: 700, color: COLORS.text, margin: '8px 0 12px' }}>{children}</div>;
+}
+
+function FilterSelect({ label, value, onChange, options }) {
+  const [focused, setFocused] = React.useState(false);
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+      {label && <span style={{ fontSize: 12, color: COLORS.sub, whiteSpace: 'nowrap' }}>{label}</span>}
+      <select value={value} onChange={e => onChange(e.target.value)}
+        onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
+        style={{
+          height: 36, borderRadius: 6,
+          border: `1px solid ${focused ? COLORS.green : COLORS.border}`,
+          padding: '0 28px 0 10px', fontSize: 13, color: COLORS.text,
+          background: '#FFF', cursor: 'pointer', outline: 'none', appearance: 'none',
+          backgroundImage: `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1l5 5 5-5' stroke='%236B7280' stroke-width='1.5' fill='none'/%3E%3C/svg%3E")`,
+          backgroundRepeat: 'no-repeat', backgroundPosition: 'right 10px center', minWidth: 140,
+        }}>
+        {options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+      </select>
+    </div>
+  );
+}
+
+function PeriodPresets({ value, onChange }) {
+  return (
+    <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+      {SURVEYS.map(s => {
+        const m = s.label.match(/(\d{4})年度?\s*第?(\d)四半期/);
+        const shortLabel = m ? `${m[1]} Q${m[2]}` : (s.label.length > 14 ? s.label.slice(0,13)+'…' : s.label);
+        return (
+          <button key={s.id} onClick={() => onChange(s.id)} title={s.label} style={{
+            height: 32, padding: '0 10px', borderRadius: 6,
+            border: `1px solid ${value === s.id ? COLORS.green : COLORS.border}`,
+            background: value === s.id ? COLORS.green : '#FFF',
+            color: value === s.id ? '#FFF' : COLORS.text,
+            fontSize: 12, cursor: 'pointer', fontWeight: value === s.id ? 600 : 400,
+            transition: 'all 0.15s', whiteSpace: 'nowrap',
+          }}>{shortLabel}</button>
+        );
+      })}
+    </div>
+  );
+}
+
+function LogoMark() {
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+      <div style={{ width: 28, height: 28, borderRadius: 6, background: COLORS.green, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+          <circle cx="8" cy="5" r="3" fill="#FDD23E"/>
+          <path d="M2 14c0-3.3 2.7-6 6-6s6 2.7 6 6" stroke="#FFF" strokeWidth="1.5" fill="none" strokeLinecap="round"/>
+        </svg>
+      </div>
+      <div style={{ lineHeight: 1.15 }}>
+        <div style={{ fontSize: 11, fontWeight: 700, color: COLORS.text }}>放課後NPO</div>
+        <div style={{ fontSize: 10, color: COLORS.sub }}>アフタースクール</div>
+      </div>
+    </div>
+  );
+}
+
+// ─── チャート定義（PDF設定・フィルターパネル共用） ───────────────────────────
+const CHART_DEFS = {
+  single: [
+    { id:'single-kpi',        label:'KPIカード' },
+    { id:'single-hbar',       label:'設問別スコアランキング' },
+    { id:'single-radar',      label:'評価レーダー' },
+    { id:'single-heatmap',    label:'設問間相関ヒートマップ' },
+    { id:'single-region',     label:'地域別平均スコア' },
+    { id:'single-choropleth', label:'都道府県別スコアマップ' },
+  ],
+  compare: [
+    { id:'compare-kpi',   label:'KPI比較' },
+    { id:'compare-bar',   label:'設問別スコア比較' },
+    { id:'compare-radar', label:'レーダー重ね合わせ' },
+    { id:'compare-diff',  label:'差分分析' },
+  ],
+  qualitative: [
+    { id:'qual-wordcloud',    label:'ワードクラウド' },
+    { id:'qual-cooccurrence', label:'共起ネットワーク' },
+  ],
+};
+const TAB_LABELS = { single:'単体分析', compare:'比較分析', qualitative:'定性分析' };
+
+// ─── PDF出力用CSS生成 ──────────────────────────────────────────────────────────
+function buildPrintCSS(settings) {
+  const { orientation, paperSize, selectedTabs, visibleCharts, pageBreak, showHeader, showFooter, showPageInfo } = settings;
+  const side   = orientation === 'portrait' ? '10mm' : '14mm';
+  const top    = showPageInfo ? '18mm' : (orientation === 'portrait' ? '14mm' : '10mm');
+  const bottom = showPageInfo ? '16mm' : (orientation === 'portrait' ? '14mm' : '10mm');
+
+  // @page ルール（ページ情報ありの場合はマージンボックスも生成）
+  const pageRule = showPageInfo
+    ? `@page {
+  size: ${paperSize} ${orientation};
+  margin: ${top} ${side} ${bottom} ${side};
+  @top-left {
+    content: "CONFIDENTIAL";
+    font-size: 8.5pt; font-weight: bold; color: #B21700;
+    border-bottom: 0.5pt solid #E0E4EA; padding-bottom: 3pt;
+  }
+  @top-center {
+    content: "アンケート分析ダッシュボード — 放課後NPOアフタースクール";
+    font-size: 7.5pt; color: #6B7280;
+    border-bottom: 0.5pt solid #E0E4EA; padding-bottom: 3pt;
+  }
+  @bottom-left {
+    content: "© 特定非営利活動法人 放課後NPOアフタースクール";
+    font-size: 7.5pt; color: #6B7280;
+    border-top: 0.5pt solid #E0E4EA; padding-top: 3pt;
+  }
+  @bottom-right {
+    content: counter(page) " ページ";
+    font-size: 8.5pt; color: #6B7280;
+    border-top: 0.5pt solid #E0E4EA; padding-top: 3pt;
+  }
+}`
+    : `@page { size: ${paperSize} ${orientation}; margin: ${top} ${side} ${bottom} ${side}; }`;
+
+  const lines = [pageRule];
+  // 選択タブのみ表示（ベースCSSで[data-tab]は全て非表示）
+  selectedTabs.forEach(tab => lines.push(`[data-tab="${tab}"] { display: block !important; }`));
+  // 非選択グラフを非表示
+  Object.entries(visibleCharts).forEach(([chartId, visible]) => {
+    if (!visible) lines.push(`[data-chart-id="${chartId}"] { display: none !important; }`);
+  });
+  if (!showHeader) lines.push('header { display: none !important; }');
+  if (!showFooter) lines.push('footer { display: none !important; }');
+  // 'auto': ブラウザに任せる（ベースCSSの break-inside:avoid でグラフ単位に収める）
+  if (pageBreak === 'tab') {
+    lines.push('[data-tab] + [data-tab] { break-before: page; page-break-before: always; }');
+  }
+  return lines.join('\n');
+}
+
+// 印刷用チャートリレイアウト（用紙サイズから幅を計算して明示指定）
+function relayoutChartsForPrint(paperSize, orientation) {
+  const MM_PX = 96 / 25.4;
+  const base = paperSize === 'A3' ? { w: 420, h: 297 } : { w: 297, h: 210 };
+  const docW = orientation === 'landscape' ? base.w : base.h;
+  const contentW = (docW - 28) * MM_PX - 48; // 14mm×2 margin + 24px×2 padding
+  const gap = 16;
+
+  const charts = [
+    ['chart-hbar',         { width: Math.floor((contentW - gap) * 8 / 12), margin: { t:16, r:80, b:48, l:160 } }],
+    ['chart-radar',        { width: Math.floor((contentW - gap) * 4 / 12), margin: { t:40, r:60, b:40, l:60  } }],
+    ['chart-heatmap',      { width: Math.floor((contentW - gap) / 2),      margin: { t:16, r:80, b:120,l:110 } }],
+    ['chart-region',       { width: Math.floor((contentW - gap) / 2),      margin: { t:16, r:20, b:60, l:50  } }],
+    ['chart-compare-bar',  { width: Math.floor(contentW * 0.55),           margin: { t:24, r:80, b:48, l:160 } }],
+    ['chart-radar-compare',{ width: Math.floor(contentW * 0.45),           margin: { t:40, r:60, b:40, l:60  } }],
+    ['chart-diff',         { width: contentW,                              margin: { t:24, r:80, b:48, l:160 } }],
+  ];
+
+  const promises = charts.map(([id, layout]) => {
+    const el = document.getElementById(id);
+    return (el && el._fullLayout) ? Plotly.relayout(id, layout).catch(() => {}) : Promise.resolve();
+  });
+  return Promise.all(promises);
+}
+
+function restoreChartsAfterPrint() {
+  const ids = ['chart-hbar','chart-radar','chart-heatmap','chart-region','chart-choropleth',
+               'chart-compare-bar','chart-radar-compare','chart-diff'];
+  ids.forEach(id => {
+    const el = document.getElementById(id);
+    if (el && el._fullLayout) Plotly.relayout(id, { autosize: true, width: null }).catch(() => {});
+  });
+}
+
+// ─── グローバルフィルターパネル ────────────────────────────────────────────────
+function GlobalFilterPanel({ filter, onChange, onReset, onClose }) {
+  const isModified = filter.visibleQuestions.length < 8 || filter.visibleRegions.length < REGIONS.length
+    || filter.greenThreshold !== 4.2 || filter.yellowThreshold !== 3.8 || filter.visibleKpis.length < 4;
+
+  const toggleQ = (i) => {
+    const next = filter.visibleQuestions.includes(i)
+      ? filter.visibleQuestions.filter(x => x !== i)
+      : [...filter.visibleQuestions, i].sort((a,b) => a-b);
+    if (next.length > 0) onChange({ ...filter, visibleQuestions: next });
+  };
+  const toggleR = (r) => {
+    const next = filter.visibleRegions.includes(r)
+      ? filter.visibleRegions.filter(x => x !== r)
+      : [...filter.visibleRegions, r];
+    if (next.length > 0) onChange({ ...filter, visibleRegions: next });
+  };
+  const toggleK = (k) => {
+    const next = filter.visibleKpis.includes(k)
+      ? filter.visibleKpis.filter(x => x !== k)
+      : [...filter.visibleKpis, k];
+    if (next.length > 0) onChange({ ...filter, visibleKpis: next });
+  };
+
+  const secLabel = { fontSize:10, fontWeight:600, letterSpacing:'0.06em', textTransform:'uppercase', color:'rgba(41,38,27,0.42)', marginBottom:7 };
+  const chip = (on) => ({
+    padding:'4px 9px', borderRadius:5, fontSize:11, cursor:'pointer',
+    border:`1px solid ${on ? COLORS.green : 'rgba(0,0,0,0.14)'}`,
+    background: on ? COLORS.green+'1A' : 'rgba(255,255,255,0.7)',
+    color: on ? COLORS.green : 'rgba(41,38,27,0.55)',
+    fontWeight: on ? 600 : 400, transition:'all 0.12s',
+  });
+
+  return (
+    <div data-no-print style={{
+      position:'fixed', left:16, bottom:16, zIndex:2000, width:288,
+      maxHeight:'calc(100vh - 32px)',
+      background:'rgba(250,249,247,0.94)',
+      backdropFilter:'blur(24px) saturate(160%)',
+      WebkitBackdropFilter:'blur(24px) saturate(160%)',
+      border:'0.5px solid rgba(255,255,255,0.6)', borderRadius:14,
+      boxShadow:'0 1px 0 rgba(255,255,255,0.5) inset, 0 12px 40px rgba(0,0,0,0.18)',
+      display:'flex', flexDirection:'column', overflow:'hidden',
+      fontFamily:"ui-sans-serif,system-ui,-apple-system,sans-serif",
+      fontSize:'11.5px', lineHeight:1.4, color:'#29261b',
+    }}>
+      {/* ヘッダー */}
+      <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', padding:'10px 14px', borderBottom:'0.5px solid rgba(0,0,0,0.08)', flexShrink:0 }}>
+        <div style={{ display:'flex', alignItems:'center', gap:6 }}>
+          <svg width="13" height="13" viewBox="0 0 13 13" fill="none">
+            <path d="M1 3h11M3 6.5h7M5 10h3" stroke="#29261b" strokeWidth="1.4" strokeLinecap="round"/>
+          </svg>
+          <span style={{ fontSize:12, fontWeight:600 }}>グローバルフィルター</span>
+          {isModified && <span style={{ background:COLORS.orange, color:'#FFF', borderRadius:4, fontSize:9, padding:'1px 6px', fontWeight:700 }}>適用中</span>}
+        </div>
+        <div style={{ display:'flex', gap:4 }}>
+          <button onClick={onReset} style={{ fontSize:10, padding:'2px 8px', borderRadius:5, border:'0.5px solid rgba(0,0,0,0.14)', background:'rgba(0,0,0,0.04)', color:'rgba(41,38,27,0.65)', cursor:'pointer' }}>リセット</button>
+          <button onClick={onClose} style={{ width:22, height:22, borderRadius:6, border:0, background:'transparent', fontSize:13, cursor:'pointer', color:'rgba(41,38,27,0.5)', lineHeight:1 }}>✕</button>
+        </div>
+      </div>
+      {/* ボディ */}
+      <div style={{ overflowY:'auto', padding:'12px 14px', display:'flex', flexDirection:'column', gap:14, scrollbarWidth:'thin', scrollbarColor:'rgba(0,0,0,0.12) transparent' }}>
+        {/* 表示KPI */}
+        <div>
+          <div style={secLabel}>表示KPI</div>
+          <div style={{ display:'flex', flexWrap:'wrap', gap:4 }}>
+            {[{id:'totalResponses',label:'総回答数'},{id:'responseRate',label:'回答率'},{id:'avgSatisfaction',label:'満足度平均'},{id:'nps',label:'NPS'}].map(k => (
+              <button key={k.id} onClick={() => toggleK(k.id)} style={chip(filter.visibleKpis.includes(k.id))}>{k.label}</button>
+            ))}
+          </div>
+        </div>
+        {/* 表示設問 */}
+        <div>
+          <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', marginBottom:7 }}>
+            <div style={{ ...secLabel, marginBottom:0 }}>表示設問</div>
+            <button onClick={() => onChange({ ...filter, visibleQuestions:[0,1,2,3,4,5,6,7] })} style={{ fontSize:10, padding:'1px 7px', borderRadius:4, border:'0.5px solid rgba(0,0,0,0.14)', background:'rgba(0,0,0,0.04)', cursor:'pointer', color:'rgba(41,38,27,0.6)' }}>全選択</button>
+          </div>
+          <div style={{ display:'flex', flexDirection:'column', gap:5 }}>
+            {QUESTIONS.map((q, i) => {
+              const on = filter.visibleQuestions.includes(i);
+              return (
+                <label key={i} style={{ display:'flex', alignItems:'center', gap:7, cursor:'pointer' }}>
+                  <input type="checkbox" checked={on} onChange={() => toggleQ(i)} style={{ accentColor:COLORS.green, width:13, height:13, flexShrink:0 }} />
+                  <span style={{ fontSize:11, color: on ? '#29261b' : 'rgba(41,38,27,0.35)', transition:'color 0.12s' }}>{q}</span>
+                </label>
+              );
+            })}
+          </div>
+        </div>
+        {/* 表示地域 */}
+        <div>
+          <div style={secLabel}>表示地域（地域・地図グラフ）</div>
+          <div style={{ display:'flex', flexWrap:'wrap', gap:4 }}>
+            {REGIONS.map(r => (
+              <button key={r} onClick={() => toggleR(r)} style={chip(filter.visibleRegions.includes(r))}>{r}</button>
+            ))}
+          </div>
+        </div>
+        {/* スコア色分け閾値 */}
+        <div>
+          <div style={secLabel}>スコア色分け閾値</div>
+          <div style={{ display:'flex', flexDirection:'column', gap:10 }}>
+            {[
+              { key:'greenThreshold', label:'緑（良好）', color:COLORS.green, min:3.0, max:5.0, clampOther:(v,f) => ({ ...f, greenThreshold:v, yellowThreshold:Math.min(f.yellowThreshold, v-0.1) }) },
+              { key:'yellowThreshold', label:'黄（注意）', color:COLORS.yellow, min:1.0, max:4.9, clampOther:(v,f) => ({ ...f, yellowThreshold:Math.min(v, f.greenThreshold-0.1) }) },
+            ].map(({ key, label, color, min, max, clampOther }) => (
+              <div key={key}>
+                <div style={{ display:'flex', justifyContent:'space-between', fontSize:11, marginBottom:4 }}>
+                  <span><span style={{ color }}>●</span> {label}</span>
+                  <span style={{ color:'rgba(41,38,27,0.45)', fontVariantNumeric:'tabular-nums' }}>{filter[key].toFixed(1)} 以上</span>
+                </div>
+                <input type="range" min={min} max={max} step="0.1" value={filter[key]}
+                  onChange={e => onChange(clampOther(parseFloat(e.target.value), filter))}
+                  style={{ width:'100%', accentColor:color, height:4 }} />
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ─── PDF出力設定モーダル ────────────────────────────────────────────────────────
+function PdfSettingsModal({ activeTab, onClose }) {
+  const initCharts = {};
+  Object.values(CHART_DEFS).flat().forEach(c => { initCharts[c.id] = true; });
+  const [settings, setSettings] = React.useState({
+    paperSize: 'A4', orientation: 'landscape',
+    selectedTabs: [activeTab], visibleCharts: initCharts,
+    pageBreak: 'auto', showHeader: true, showFooter: true, showPageInfo: true,
+  });
+
+  const set = (patch) => setSettings(s => ({ ...s, ...patch }));
+  const toggleTab = (tab) => {
+    const next = settings.selectedTabs.includes(tab)
+      ? settings.selectedTabs.filter(t => t !== tab)
+      : [...settings.selectedTabs, tab];
+    if (next.length > 0) set({ selectedTabs: next });
+  };
+  const toggleChart = (id) => set({ visibleCharts: { ...settings.visibleCharts, [id]: !settings.visibleCharts[id] } });
+
+  const handlePrint = () => {
+    const css = buildPrintCSS(settings);
+    onClose();
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      let style = document.getElementById('pdf-print-override');
+      if (!style) { style = document.createElement('style'); style.id = 'pdf-print-override'; document.head.appendChild(style); }
+      style.textContent = css;
+      // 用紙サイズに合わせてチャートを明示リレイアウトしてから印刷
+      relayoutChartsForPrint(settings.paperSize, settings.orientation).then(() => {
+        const cleanup = () => {
+          style.remove();
+          restoreChartsAfterPrint();
+          window.removeEventListener('afterprint', cleanup);
+        };
+        window.addEventListener('afterprint', cleanup);
+        window.print();
+      });
+    }));
+  };
+
+  const Seg = ({ label, options, value, onChange }) => (
+    <div>
+      <div style={{ fontSize:11, color:COLORS.sub, marginBottom:6 }}>{label}</div>
+      <div style={{ display:'flex', gap:6 }}>
+        {options.map(o => (
+          <button key={o.value} onClick={() => onChange(o.value)} style={{
+            flex:1, height:34, borderRadius:6, fontSize:12, cursor:'pointer', transition:'all 0.15s',
+            border:`1px solid ${value===o.value ? COLORS.green : COLORS.border}`,
+            background: value===o.value ? COLORS.green : '#FFF',
+            color: value===o.value ? '#FFF' : COLORS.text,
+            fontWeight: value===o.value ? 600 : 400,
+          }}>{o.label}</button>
+        ))}
+      </div>
+    </div>
+  );
+
+  return (
+    <div style={{ position:'fixed', inset:0, background:'rgba(0,0,0,0.45)', zIndex:3000, display:'flex', alignItems:'center', justifyContent:'center', padding:16 }}
+      onClick={e => e.target===e.currentTarget && onClose()}>
+      <div style={{ background:'#FFF', borderRadius:12, width:520, maxHeight:'88vh', display:'flex', flexDirection:'column', boxShadow:'0 20px 60px rgba(0,0,0,0.25)', overflow:'hidden' }}>
+        {/* ヘッダー */}
+        <div style={{ padding:'18px 24px', borderBottom:`1px solid ${COLORS.border}`, display:'flex', alignItems:'center', justifyContent:'space-between', flexShrink:0 }}>
+          <div style={{ display:'flex', alignItems:'center', gap:8 }}>
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+              <path d="M2 4h12v9H2z" stroke={COLORS.green} strokeWidth="1.3" fill="none" strokeLinejoin="round"/>
+              <path d="M4 4V2h8v2M4 8h8M4 11h5" stroke={COLORS.green} strokeWidth="1.3" strokeLinecap="round"/>
+            </svg>
+            <span style={{ fontSize:15, fontWeight:700, color:COLORS.text }}>PDF出力設定</span>
+          </div>
+          <button onClick={onClose} style={{ width:28, height:28, borderRadius:7, border:`1px solid ${COLORS.border}`, background:'transparent', cursor:'pointer', fontSize:14, color:COLORS.sub, display:'flex', alignItems:'center', justifyContent:'center' }}>✕</button>
+        </div>
+        {/* ボディ */}
+        <div style={{ overflowY:'auto', padding:'20px 24px', display:'flex', flexDirection:'column', gap:20 }}>
+          {/* 用紙サイズ・向き */}
+          <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:16 }}>
+            <Seg label="用紙サイズ" options={[{value:'A4',label:'A4'},{value:'A3',label:'A3'}]} value={settings.paperSize} onChange={v => set({paperSize:v})} />
+            <Seg label="向き" options={[{value:'landscape',label:'横向き'},{value:'portrait',label:'縦向き'}]} value={settings.orientation} onChange={v => set({orientation:v})} />
+          </div>
+          {/* 出力タブ */}
+          <div>
+            <div style={{ fontSize:11, color:COLORS.sub, marginBottom:8 }}>出力するタブ・グラフ</div>
+            <div style={{ display:'flex', flexDirection:'column', gap:8 }}>
+              {['single','compare','qualitative'].map(tab => {
+                const sel = settings.selectedTabs.includes(tab);
+                return (
+                  <div key={tab} style={{ border:`1px solid ${sel ? COLORS.green : COLORS.border}`, borderRadius:8, overflow:'hidden', transition:'border-color 0.15s' }}>
+                    <label style={{ display:'flex', alignItems:'center', gap:8, padding:'10px 14px', background: sel ? COLORS.green+'0D' : 'transparent', cursor:'pointer' }}>
+                      <input type="checkbox" checked={sel} onChange={() => toggleTab(tab)} style={{ accentColor:COLORS.green, width:14, height:14 }} />
+                      <span style={{ fontSize:13, fontWeight:600, color:COLORS.text }}>{TAB_LABELS[tab]}</span>
+                    </label>
+                    {sel && (
+                      <div style={{ padding:'8px 14px 12px 36px', borderTop:`1px solid ${COLORS.border}`, display:'flex', flexWrap:'wrap', gap:8, background:'#FAFAFA' }}>
+                        {CHART_DEFS[tab].map(c => (
+                          <label key={c.id} style={{ display:'flex', alignItems:'center', gap:5, cursor:'pointer' }}>
+                            <input type="checkbox" checked={settings.visibleCharts[c.id]} onChange={() => toggleChart(c.id)} style={{ accentColor:COLORS.green, width:12, height:12 }} />
+                            <span style={{ fontSize:11, color: settings.visibleCharts[c.id] ? COLORS.text : COLORS.sub }}>{c.label}</span>
+                          </label>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+          {/* 改ページ */}
+          <Seg label="改ページ" options={[{value:'auto',label:'自動（推奨）'},{value:'tab',label:'タブ間で改ページ'}]} value={settings.pageBreak} onChange={v => set({pageBreak:v})} />
+          {/* 各ページの情報 */}
+          <div>
+            <div style={{ fontSize:11, color:COLORS.sub, marginBottom:8 }}>各ページの情報</div>
+            <label style={{ display:'flex', alignItems:'flex-start', gap:8, cursor:'pointer', padding:'10px 14px', border:`1px solid ${settings.showPageInfo ? COLORS.green : COLORS.border}`, borderRadius:8, background: settings.showPageInfo ? COLORS.green+'0D' : 'transparent', transition:'all 0.15s' }}>
+              <input type="checkbox" checked={settings.showPageInfo} onChange={() => set({ showPageInfo: !settings.showPageInfo })} style={{ accentColor:COLORS.green, width:14, height:14, marginTop:1, flexShrink:0 }} />
+              <div>
+                <div style={{ fontSize:13, fontWeight:600, color:COLORS.text }}>CONFIDENTIAL・著作権・ページ番号を表示</div>
+                <div style={{ fontSize:11, color:COLORS.sub, marginTop:3, lineHeight:1.6 }}>
+                  各ページ上部に <span style={{ color:COLORS.red, fontWeight:700 }}>CONFIDENTIAL</span> とタイトル、下部に著作権表示とページ番号を印刷します。
+                </div>
+              </div>
+            </label>
+          </div>
+          {/* アプリのヘッダー・フッター */}
+          <div>
+            <div style={{ fontSize:11, color:COLORS.sub, marginBottom:8 }}>アプリのヘッダー・フッター</div>
+            <div style={{ display:'flex', gap:16 }}>
+              {[{key:'showHeader',label:'タイトルバーを含める'},{key:'showFooter',label:'フッターを含める'}].map(item => (
+                <label key={item.key} style={{ display:'flex', alignItems:'center', gap:6, cursor:'pointer', fontSize:12 }}>
+                  <input type="checkbox" checked={settings[item.key]} onChange={() => set({ [item.key]: !settings[item.key] })} style={{ accentColor:COLORS.green, width:13, height:13 }} />
+                  <span style={{ color:COLORS.text }}>{item.label}</span>
+                </label>
+              ))}
+            </div>
+          </div>
+          {/* プレビュー情報 */}
+          <div style={{ background:COLORS.bg, borderRadius:6, padding:'10px 14px', fontSize:11, color:COLORS.sub, lineHeight:1.7 }}>
+            <span style={{ fontWeight:600, color:COLORS.text }}>出力内容：</span>
+            {settings.selectedTabs.map(t => TAB_LABELS[t]).join(' ＋ ')} ／ {settings.paperSize} {settings.orientation==='landscape'?'横向き':'縦向き'}<br/>
+            <span style={{ fontSize:10 }}>※ グラフはすべてのタブが常時レンダリングされているため、タブ切替なしで出力可能です。</span>
+          </div>
+        </div>
+        {/* フッター */}
+        <div style={{ padding:'16px 24px', borderTop:`1px solid ${COLORS.border}`, display:'flex', justifyContent:'flex-end', gap:8, flexShrink:0 }}>
+          <button onClick={onClose} style={{ height:36, padding:'0 18px', borderRadius:6, border:`1px solid ${COLORS.border}`, background:'#FFF', color:COLORS.text, fontSize:13, cursor:'pointer' }}>キャンセル</button>
+          <button onClick={handlePrint} style={{ height:36, padding:'0 20px', borderRadius:6, border:'none', background:COLORS.green, color:'#FFF', fontSize:13, fontWeight:600, cursor:'pointer', display:'flex', alignItems:'center', gap:6 }}>
+            <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
+              <path d="M2 4h10v7H2z" stroke="#FFF" strokeWidth="1.2" fill="none" strokeLinejoin="round"/>
+              <path d="M4 4V2h6v2M4 8h6M4 10h4" stroke="#FFF" strokeWidth="1.2" strokeLinecap="round"/>
+            </svg>
+            出力する
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+Object.assign(window, { COLORS, commonLayout, plotConfig, KpiCard, ChartCard, SectionHeading, FilterSelect, PeriodPresets, LogoMark, CHART_DEFS, TAB_LABELS, buildPrintCSS, GlobalFilterPanel, PdfSettingsModal });
+  </script>
+
+  <!-- ===== Tweaksパネル ===== -->
+  <script type="text/babel">
+const __TWEAKS_STYLE = `
+  .twk-panel{position:fixed;right:16px;bottom:16px;z-index:2147483646;width:280px;
+    max-height:calc(100vh - 32px);display:flex;flex-direction:column;
+    background:rgba(250,249,247,.78);color:#29261b;
+    -webkit-backdrop-filter:blur(24px) saturate(160%);backdrop-filter:blur(24px) saturate(160%);
+    border:.5px solid rgba(255,255,255,.6);border-radius:14px;
+    box-shadow:0 1px 0 rgba(255,255,255,.5) inset,0 12px 40px rgba(0,0,0,.18);
+    font:11.5px/1.4 ui-sans-serif,system-ui,-apple-system,sans-serif;overflow:hidden}
+  .twk-hd{display:flex;align-items:center;justify-content:space-between;
+    padding:10px 8px 10px 14px;cursor:move;user-select:none}
+  .twk-hd b{font-size:12px;font-weight:600;letter-spacing:.01em}
+  .twk-x{appearance:none;border:0;background:transparent;color:rgba(41,38,27,.55);
+    width:22px;height:22px;border-radius:6px;cursor:default;font-size:13px;line-height:1}
+  .twk-x:hover{background:rgba(0,0,0,.06);color:#29261b}
+  .twk-body{padding:2px 14px 14px;display:flex;flex-direction:column;gap:10px;
+    overflow-y:auto;overflow-x:hidden;min-height:0;
+    scrollbar-width:thin;scrollbar-color:rgba(0,0,0,.15) transparent}
+  .twk-body::-webkit-scrollbar{width:8px}
+  .twk-body::-webkit-scrollbar-track{background:transparent;margin:2px}
+  .twk-body::-webkit-scrollbar-thumb{background:rgba(0,0,0,.15);border-radius:4px;
+    border:2px solid transparent;background-clip:content-box}
+  .twk-row{display:flex;flex-direction:column;gap:5px}
+  .twk-row-h{flex-direction:row;align-items:center;justify-content:space-between;gap:10px}
+  .twk-lbl{display:flex;justify-content:space-between;align-items:baseline;color:rgba(41,38,27,.72)}
+  .twk-lbl>span:first-child{font-weight:500}
+  .twk-val{color:rgba(41,38,27,.5);font-variant-numeric:tabular-nums}
+  .twk-sect{font-size:10px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;
+    color:rgba(41,38,27,.45);padding:10px 0 0}
+  .twk-sect:first-child{padding-top:0}
+  .twk-field{appearance:none;width:100%;height:26px;padding:0 8px;
+    border:.5px solid rgba(0,0,0,.1);border-radius:7px;
+    background:rgba(255,255,255,.6);color:inherit;font:inherit;outline:none}
+  .twk-field:focus{border-color:rgba(0,0,0,.25);background:rgba(255,255,255,.85)}
+  select.twk-field{padding-right:22px;
+    background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'><path fill='rgba(0,0,0,.5)' d='M0 0h10L5 6z'/></svg>");
+    background-repeat:no-repeat;background-position:right 8px center}
+  .twk-slider{appearance:none;-webkit-appearance:none;width:100%;height:4px;margin:6px 0;
+    border-radius:999px;background:rgba(0,0,0,.12);outline:none}
+  .twk-slider::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;
+    width:14px;height:14px;border-radius:50%;background:#fff;
+    border:.5px solid rgba(0,0,0,.12);box-shadow:0 1px 3px rgba(0,0,0,.2);cursor:default}
+  .twk-slider::-moz-range-thumb{width:14px;height:14px;border-radius:50%;
+    background:#fff;border:.5px solid rgba(0,0,0,.12);box-shadow:0 1px 3px rgba(0,0,0,.2);cursor:default}
+  .twk-seg{position:relative;display:flex;padding:2px;border-radius:8px;
+    background:rgba(0,0,0,.06);user-select:none}
+  .twk-seg-thumb{position:absolute;top:2px;bottom:2px;border-radius:6px;
+    background:rgba(255,255,255,.9);box-shadow:0 1px 2px rgba(0,0,0,.12);
+    transition:left .15s cubic-bezier(.3,.7,.4,1),width .15s}
+  .twk-seg.dragging .twk-seg-thumb{transition:none}
+  .twk-seg button{appearance:none;position:relative;z-index:1;flex:1;border:0;
+    background:transparent;color:inherit;font:inherit;font-weight:500;min-height:22px;
+    border-radius:6px;cursor:default;padding:4px 6px;line-height:1.2;overflow-wrap:anywhere}
+  .twk-toggle{position:relative;width:32px;height:18px;border:0;border-radius:999px;
+    background:rgba(0,0,0,.15);transition:background .15s;cursor:default;padding:0}
+  .twk-toggle[data-on="1"]{background:#34c759}
+  .twk-toggle i{position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;
+    background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.25);transition:transform .15s}
+  .twk-toggle[data-on="1"] i{transform:translateX(14px)}
+  .twk-num{display:flex;align-items:center;height:26px;padding:0 0 0 8px;
+    border:.5px solid rgba(0,0,0,.1);border-radius:7px;background:rgba(255,255,255,.6)}
+  .twk-num-lbl{font-weight:500;color:rgba(41,38,27,.6);cursor:ew-resize;user-select:none;padding-right:8px}
+  .twk-num input{flex:1;min-width:0;height:100%;border:0;background:transparent;
+    font:inherit;font-variant-numeric:tabular-nums;text-align:right;padding:0 8px 0 0;
+    outline:none;color:inherit;-moz-appearance:textfield}
+  .twk-num input::-webkit-inner-spin-button,.twk-num input::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
+  .twk-num-unit{padding-right:8px;color:rgba(41,38,27,.45)}
+  .twk-btn{appearance:none;height:26px;padding:0 12px;border:0;border-radius:7px;
+    background:rgba(0,0,0,.78);color:#fff;font:inherit;font-weight:500;cursor:default}
+  .twk-btn:hover{background:rgba(0,0,0,.88)}
+  .twk-btn.secondary{background:rgba(0,0,0,.06);color:inherit}
+  .twk-btn.secondary:hover{background:rgba(0,0,0,.1)}
+  .twk-swatch{appearance:none;-webkit-appearance:none;width:56px;height:22px;
+    border:.5px solid rgba(0,0,0,.1);border-radius:6px;padding:0;cursor:default;
+    background:transparent;flex-shrink:0}
+  .twk-swatch::-webkit-color-swatch-wrapper{padding:0}
+  .twk-swatch::-webkit-color-swatch{border:0;border-radius:5.5px}
+  .twk-swatch::-moz-color-swatch{border:0;border-radius:5.5px}
+`;
+
+function useTweaks(defaults) {
+  const [values, setValues] = React.useState(defaults);
+  const setTweak = React.useCallback((keyOrEdits, val) => {
+    const edits = typeof keyOrEdits === 'object' && keyOrEdits !== null ? keyOrEdits : { [keyOrEdits]: val };
+    setValues((prev) => ({ ...prev, ...edits }));
+    window.parent.postMessage({ type: '__edit_mode_set_keys', edits }, '*');
+  }, []);
+  return [values, setTweak];
+}
+
+function TweaksPanel({ title = 'Tweaks', children }) {
+  const [open, setOpen] = React.useState(false);
+  const dragRef = React.useRef(null);
+  const offsetRef = React.useRef({ x: 16, y: 16 });
+  const PAD = 16;
+
+  const clampToViewport = React.useCallback(() => {
+    const panel = dragRef.current;
+    if (!panel) return;
+    const w = panel.offsetWidth, h = panel.offsetHeight;
+    const maxRight = Math.max(PAD, window.innerWidth - w - PAD);
+    const maxBottom = Math.max(PAD, window.innerHeight - h - PAD);
+    offsetRef.current = {
+      x: Math.min(maxRight, Math.max(PAD, offsetRef.current.x)),
+      y: Math.min(maxBottom, Math.max(PAD, offsetRef.current.y)),
+    };
+    panel.style.right = offsetRef.current.x + 'px';
+    panel.style.bottom = offsetRef.current.y + 'px';
+  }, []);
+
+  React.useEffect(() => {
+    if (!open) return;
+    clampToViewport();
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', clampToViewport);
+      return () => window.removeEventListener('resize', clampToViewport);
+    }
+    const ro = new ResizeObserver(clampToViewport);
+    ro.observe(document.documentElement);
+    return () => ro.disconnect();
+  }, [open, clampToViewport]);
+
+  React.useEffect(() => {
+    const onMsg = (e) => {
+      const t = e?.data?.type;
+      if (t === '__activate_edit_mode') setOpen(true);
+      else if (t === '__deactivate_edit_mode') setOpen(false);
+    };
+    window.addEventListener('message', onMsg);
+    window.parent.postMessage({ type: '__edit_mode_available' }, '*');
+    return () => window.removeEventListener('message', onMsg);
+  }, []);
+
+  const dismiss = () => { setOpen(false); window.parent.postMessage({ type: '__edit_mode_dismissed' }, '*'); };
+
+  const onDragStart = (e) => {
+    const panel = dragRef.current;
+    if (!panel) return;
+    const r = panel.getBoundingClientRect();
+    const sx = e.clientX, sy = e.clientY;
+    const startRight = window.innerWidth - r.right;
+    const startBottom = window.innerHeight - r.bottom;
+    const move = (ev) => {
+      offsetRef.current = { x: startRight - (ev.clientX - sx), y: startBottom - (ev.clientY - sy) };
+      clampToViewport();
+    };
+    const up = () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); };
+    window.addEventListener('mousemove', move);
+    window.addEventListener('mouseup', up);
+  };
+
+  if (!open) return null;
+  return (
+    <>
+      <style>{__TWEAKS_STYLE}</style>
+      <div ref={dragRef} className="twk-panel" data-noncommentable="" style={{ right: offsetRef.current.x, bottom: offsetRef.current.y }}>
+        <div className="twk-hd" onMouseDown={onDragStart}>
+          <b>{title}</b>
+          <button className="twk-x" aria-label="Close" onMouseDown={e => e.stopPropagation()} onClick={dismiss}>✕</button>
+        </div>
+        <div className="twk-body">{children}</div>
+      </div>
+    </>
+  );
+}
+
+function TweakSection({ label, children }) { return (<><div className="twk-sect">{label}</div>{children}</>); }
+function TweakRow({ label, value, children, inline = false }) {
+  return (
+    <div className={inline ? 'twk-row twk-row-h' : 'twk-row'}>
+      <div className="twk-lbl"><span>{label}</span>{value != null && <span className="twk-val">{value}</span>}</div>
+      {children}
+    </div>
+  );
+}
+function TweakSlider({ label, value, min=0, max=100, step=1, unit='', onChange }) {
+  return (<TweakRow label={label} value={`${value}${unit}`}><input type="range" className="twk-slider" min={min} max={max} step={step} value={value} onChange={e => onChange(Number(e.target.value))} /></TweakRow>);
+}
+function TweakToggle({ label, value, onChange }) {
+  return (<div className="twk-row twk-row-h"><div className="twk-lbl"><span>{label}</span></div><button type="button" className="twk-toggle" data-on={value?'1':'0'} role="switch" aria-checked={!!value} onClick={() => onChange(!value)}><i /></button></div>);
+}
+function TweakRadio({ label, value, options, onChange }) {
+  const trackRef = React.useRef(null);
+  const [dragging, setDragging] = React.useState(false);
+  const opts = options.map(o => typeof o==='object' ? o : { value: o, label: o });
+  const idx = Math.max(0, opts.findIndex(o => o.value === value));
+  const n = opts.length;
+  const valueRef = React.useRef(value);
+  valueRef.current = value;
+  const segAt = (clientX) => {
+    const r = trackRef.current.getBoundingClientRect();
+    const i = Math.floor(((clientX - r.left - 2) / (r.width - 4)) * n);
+    return opts[Math.max(0, Math.min(n-1, i))].value;
+  };
+  const onPointerDown = (e) => {
+    setDragging(true);
+    const v0 = segAt(e.clientX);
+    if (v0 !== valueRef.current) onChange(v0);
+    const move = (ev) => { if (!trackRef.current) return; const v = segAt(ev.clientX); if (v !== valueRef.current) onChange(v); };
+    const up = () => { setDragging(false); window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+  return (
+    <TweakRow label={label}>
+      <div ref={trackRef} role="radiogroup" onPointerDown={onPointerDown} className={dragging ? 'twk-seg dragging' : 'twk-seg'}>
+        <div className="twk-seg-thumb" style={{ left: `calc(2px + ${idx} * (100% - 4px) / ${n})`, width: `calc((100% - 4px) / ${n})` }} />
+        {opts.map(o => <button key={o.value} type="button" role="radio" aria-checked={o.value===value}>{o.label}</button>)}
+      </div>
+    </TweakRow>
+  );
+}
+function TweakColor({ label, value, onChange }) {
+  return (<div className="twk-row twk-row-h"><div className="twk-lbl"><span>{label}</span></div><input type="color" className="twk-swatch" value={value} onChange={e => onChange(e.target.value)} /></div>);
+}
+
+Object.assign(window, { useTweaks, TweaksPanel, TweakSection, TweakRow, TweakSlider, TweakToggle, TweakRadio, TweakColor });
+  </script>
+
+  <!-- ===== CSVローダー ===== -->
+  <script type="text/babel">
+const CSV_ENCODINGS = [
+  { value: 'utf-8',     label: 'UTF-8' },
+  { value: 'utf-8-bom', label: 'UTF-8 (BOM付き)' },
+  { value: 'shift-jis', label: 'Shift-JIS' },
+];
+
+function decodeBuffer(buffer, encoding) {
+  if (encoding === 'utf-8-bom') {
+    const text = new TextDecoder('utf-8').decode(buffer);
+    return text.startsWith('﻿') ? text.slice(1) : text;
+  }
+  return new TextDecoder(encoding === 'shift-jis' ? 'shift-jis' : 'utf-8').decode(buffer);
+}
+
+function parseCSVText(text) {
+  const lines = text.replace(/\r\n/g,'\n').replace(/\r/g,'\n').split('\n').filter(l => l.trim() !== '' && !l.trim().startsWith('#'));
+  return lines.map(line => {
+    const row = []; let cur = '', inQ = false;
+    for (let i = 0; i < line.length; i++) {
+      if (line[i] === '"') { inQ = !inQ; continue; }
+      if (line[i] === ',' && !inQ) { row.push(cur.trim()); cur = ''; continue; }
+      cur += line[i];
+    }
+    row.push(cur.trim());
+    return row;
+  });
+}
+
+function buildHeatmapFromScores(scores) {
+  const offsets = [
+    [0,0.72,0.65,0.58,0.61,0.44,0.70,0.53],[0.72,0,0.78,0.63,0.80,0.52,0.75,0.66],
+    [0.65,0.78,0,0.55,0.68,0.60,0.82,0.58],[0.58,0.63,0.55,0,0.49,0.42,0.51,0.47],
+    [0.61,0.80,0.68,0.49,0,0.57,0.70,0.72],[0.44,0.52,0.60,0.42,0.57,0,0.55,0.48],
+    [0.70,0.75,0.82,0.51,0.70,0.55,0,0.61],[0.53,0.66,0.58,0.47,0.72,0.48,0.61,0],
+  ];
+  const n = scores.length || 8;
+  return Array.from({length:n},(_,i) => Array.from({length:n},(_,j) => i===j ? 1.0 : offsets[i%8][j%8]));
+}
+
+function buildCooccurrenceFromWords(words) {
+  const top = words.slice(0,12);
+  const nodes = top.map((w,i) => ({ id:i+1, label:w[0], size:Math.round(10+(w[1]/(words[0][1]||1))*25) }));
+  const edges = [];
+  for (let i=0; i<Math.min(nodes.length,8); i++)
+    for (let j=i+1; j<Math.min(nodes.length,i+3); j++)
+      edges.push({ from:nodes[i].id, to:nodes[j].id, value:Math.max(1,10-j) });
+  return { nodes, edges };
+}
+
+function csvRowsToSurveyData(rows) {
+  const meta = {}, questionScores = [], prefectureScores = {}, words = [];
+  for (const row of rows) {
+    if (row.length < 3) continue;
+    const [type, key, val1] = row;
+    switch (type.toLowerCase().trim()) {
+      case 'meta': meta[key.trim()] = val1.trim(); break;
+      case 'question': questionScores.push(parseFloat(val1)||0); break;
+      case 'prefecture': prefectureScores[key.trim()] = parseFloat(val1)||0; break;
+      case 'word': words.push([key.trim(), parseInt(val1,10)||0]); break;
+    }
+  }
+  if (!meta.id) return null;
+  const regionScores = REGIONS.map(region => {
+    const prefs = REGION_PREF_MAP[region] || [];
+    const vals = prefs.map(p => prefectureScores[p]).filter(v => v != null && !isNaN(v));
+    return vals.length > 0 ? parseFloat((vals.reduce((a,b)=>a+b,0)/vals.length).toFixed(2)) : parseFloat(meta.avgSatisfaction)||4.0;
+  });
+  const scores = questionScores.length===8 ? questionScores : Array(8).fill(parseFloat(meta.avgSatisfaction)||4.0);
+  return {
+    surveyEntry: { id:meta.id, label:meta.label||meta.id, date:meta.date||'' },
+    scoreEntry: {
+      totalResponses: parseInt(meta.totalResponses,10)||0,
+      responseRate: parseFloat(meta.responseRate)||0,
+      avgSatisfaction: parseFloat(meta.avgSatisfaction)||0,
+      nps: parseInt(meta.nps,10)||0,
+      questionScores: scores, regionScores, prefectureScores,
+      heatmap: buildHeatmapFromScores(scores),
+      words: words.length>0 ? words.sort((a,b)=>b[1]-a[1]) : [],
+      cooccurrence: words.length>0 ? buildCooccurrenceFromWords(words.sort((a,b)=>b[1]-a[1])) : {nodes:[],edges:[]},
+    },
+  };
+}
+
+function buildSampleCsvText(sid) {
+  const d = SURVEY_SCORES[sid], s = SURVEYS.find(x=>x.id===sid);
+  if (!d||!s) return '';
+  const lines = ['type,key,value',`meta,id,${s.id}`,`meta,label,${s.label}`,`meta,date,${s.date}`,
+    `meta,totalResponses,${d.totalResponses}`,`meta,responseRate,${d.responseRate}`,
+    `meta,avgSatisfaction,${d.avgSatisfaction}`,`meta,nps,${d.nps}`];
+  QUESTIONS.forEach((q,i) => lines.push(`question,${q},${d.questionScores[i]}`));
+  if (d.prefectureScores) Object.entries(d.prefectureScores).forEach(([p,v]) => lines.push(`prefecture,${p},${v}`));
+  if (d.words) d.words.forEach(([w,c]) => lines.push(`word,${w},${c}`));
+  return lines.join('\n');
+}
+
+function downloadTextFile(filename, text) {
+  const blob = new Blob(['﻿' + text], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = filename; a.click();
+  URL.revokeObjectURL(url);
+}
+
+function CsvLoader({ onLoad, onClose }) {
+  const [encoding, setEncoding] = React.useState('utf-8');
+  const [loaded, setLoaded] = React.useState([]);
+  const [errors, setErrors] = React.useState([]);
+  const [dragging, setDragging] = React.useState(false);
+  const fileRef = React.useRef(null);
+
+  async function processFiles(fileList) {
+    const errs = [], results = [];
+    for (const file of fileList) {
+      if (!file.name.toLowerCase().endsWith('.csv')) { errs.push(`${file.name}: CSVファイルのみ対応`); continue; }
+      try {
+        const buf = await file.arrayBuffer();
+        const text = decodeBuffer(buf, encoding);
+        const rows = parseCSVText(text);
+        const parsed = csvRowsToSurveyData(rows);
+        if (!parsed) { errs.push(`${file.name}: IDが見つかりません（meta,id,...行が必要です）`); continue; }
+        results.push({ ...parsed, fileName: file.name });
+      } catch(e) { errs.push(`${file.name}: ${e.message}`); }
+    }
+    setErrors(errs);
+    if (results.length > 0) {
+      setLoaded(results.map(r => ({ file:r.fileName, label:r.surveyEntry.label })));
+      onLoad(results);
+    }
+  }
+
+  return (
+    <div onClick={e => e.target===e.currentTarget && onClose()} style={{
+      position:'fixed', inset:0, background:'rgba(0,0,0,0.48)',
+      display:'flex', alignItems:'center', justifyContent:'center', zIndex:300,
+    }}>
+      <div style={{ background:'#FFF', borderRadius:12, padding:'24px 28px', width:540, maxHeight:'90vh', overflow:'auto', boxShadow:'0 12px 40px rgba(0,0,0,0.22)' }}>
+        <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:20 }}>
+          <div>
+            <div style={{ fontSize:16, fontWeight:700, color:COLORS.text }}>CSVデータ読み込み</div>
+            <div style={{ fontSize:11, color:COLORS.sub, marginTop:2 }}>複数ファイルを同時に読み込めます（1ファイル＝1調査期間）</div>
+          </div>
+          <button onClick={onClose} style={{ background:'none', border:'none', cursor:'pointer', fontSize:22, color:COLORS.sub, lineHeight:1 }}>×</button>
+        </div>
+
+        <div style={{ marginBottom:16 }}>
+          <div style={{ fontSize:11, fontWeight:600, color:COLORS.sub, marginBottom:8, textTransform:'uppercase', letterSpacing:'0.05em' }}>文字コード</div>
+          <div style={{ display:'flex', gap:8 }}>
+            {CSV_ENCODINGS.map(e => (
+              <label key={e.value} style={{
+                display:'flex', alignItems:'center', gap:5, cursor:'pointer',
+                padding:'6px 14px', borderRadius:6, fontSize:12,
+                border:`1.5px solid ${encoding===e.value ? COLORS.green : COLORS.border}`,
+                background: encoding===e.value ? COLORS.green+'14' : '#FFF',
+                color: encoding===e.value ? COLORS.green : COLORS.text,
+                fontWeight: encoding===e.value ? 700 : 400, transition:'all 0.12s',
+              }}>
+                <input type="radio" name="csv-enc" value={e.value} checked={encoding===e.value} onChange={() => setEncoding(e.value)} style={{ display:'none' }} />
+                {e.label}
+              </label>
+            ))}
+          </div>
+        </div>
+
+        <div
+          onDragOver={e => { e.preventDefault(); setDragging(true); }}
+          onDragEnter={e => { e.preventDefault(); setDragging(true); }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={e => { e.preventDefault(); setDragging(false); processFiles([...e.dataTransfer.files]); }}
+          onClick={() => fileRef.current?.click()}
+          style={{
+            border:`2px dashed ${dragging ? COLORS.green : COLORS.border}`,
+            borderRadius:8, padding:'28px 16px', textAlign:'center',
+            cursor:'pointer', marginBottom:14, transition:'all 0.15s',
+            background: dragging ? COLORS.green+'08' : '#FAFAFA',
+          }}>
+          <input ref={fileRef} type="file" accept=".csv" multiple onChange={e => processFiles([...e.target.files])} style={{ display:'none' }} />
+          <svg width="36" height="36" viewBox="0 0 36 36" fill="none" style={{ margin:'0 auto 10px', display:'block' }}>
+            <rect x="4" y="6" width="28" height="24" rx="3" stroke={COLORS.border} strokeWidth="1.5" fill="none"/>
+            <path d="M12 18h12M18 12v12" stroke={COLORS.green} strokeWidth="2" strokeLinecap="round"/>
+          </svg>
+          <div style={{ fontSize:14, fontWeight:600, color:COLORS.text, marginBottom:4 }}>CSVファイルを選択またはドロップ</div>
+          <div style={{ fontSize:12, color:COLORS.sub }}>複数ファイル同時選択可 • .csv 形式</div>
+        </div>
+
+        {errors.length > 0 && (
+          <div style={{ background:'#FEF2F2', border:`1px solid #FECACA`, borderRadius:6, padding:'10px 14px', marginBottom:12 }}>
+            {errors.map((e,i) => <div key={i} style={{ fontSize:12, color:COLORS.red }}>⚠ {e}</div>)}
+          </div>
+        )}
+
+        {loaded.length > 0 && (
+          <div style={{ background:'#F0FDF4', border:`1px solid #86EFAC`, borderRadius:6, padding:'10px 14px', marginBottom:16 }}>
+            <div style={{ fontSize:12, fontWeight:700, color:'#15803D', marginBottom:6 }}>✓ 読み込み完了 ({loaded.length}件)</div>
+            {loaded.map((f,i) => <div key={i} style={{ fontSize:12, color:'#166534', marginBottom:2 }}>{f.file} → <strong>{f.label}</strong></div>)}
+          </div>
+        )}
+
+        <details style={{ marginBottom:16 }}>
+          <summary style={{ fontSize:12, color:COLORS.sub, cursor:'pointer', fontWeight:600, padding:'6px 0', userSelect:'none' }}>
+            ▶ CSV形式の仕様
+          </summary>
+          <pre style={{
+            marginTop:8, padding:'12px 14px', background:'#F8FAFC', borderRadius:6,
+            fontSize:11, color:COLORS.text, lineHeight:1.9, overflowX:'auto',
+            border:`1px solid ${COLORS.border}`, whiteSpace:'pre-wrap', fontFamily:'monospace',
+          }}>{`type,key,value\nmeta,id,S2024Q4\nmeta,label,2024年度 第4四半期\nmeta,date,2024-12\nmeta,totalResponses,342\nmeta,responseRate,87.2\nmeta,avgSatisfaction,4.21\nmeta,nps,42\nquestion,施設・設備の環境,4.3\nquestion,スタッフの対応・接遇,4.5\nquestion,プログラムの質・内容,4.1\nquestion,安全管理・危機対応,4.6\nquestion,保護者とのコミュニケーション,3.9\nquestion,地域・学校との連携,3.7\nquestion,子どもの成長支援,4.4\nquestion,情報共有・透明性,3.8\nprefecture,北海道,4.0\nprefecture,東京,4.5\nprefecture,大阪,4.3\nword,子どもたち,52\nword,プログラム,48`}</pre>
+        </details>
+
+        <div style={{ display:'flex', gap:8, justifyContent:'space-between', alignItems:'center' }}>
+          <button onClick={() => downloadTextFile('survey_sample.csv', buildSampleCsvText('S2024Q4'))} style={{
+            height:34, padding:'0 14px', borderRadius:6,
+            border:`1px solid ${COLORS.border}`, background:'#FFF',
+            color:COLORS.sub, fontSize:12, cursor:'pointer',
+            display:'flex', alignItems:'center', gap:5,
+          }}>
+            <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
+              <path d="M6 1v7M3 6l3 3 3-3M1 10h10" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round"/>
+            </svg>
+            サンプルCSVをダウンロード
+          </button>
+          <div style={{ display:'flex', gap:8 }}>
+            <button onClick={onClose} style={{ height:34, padding:'0 16px', borderRadius:6, border:`1px solid ${COLORS.border}`, background:'#FFF', color:COLORS.text, fontSize:13, cursor:'pointer' }}>閉じる</button>
+            {loaded.length > 0 && (
+              <button onClick={onClose} style={{ height:34, padding:'0 16px', borderRadius:6, border:'none', background:COLORS.green, color:'#FFF', fontSize:13, cursor:'pointer', fontWeight:600 }}>適用して閉じる</button>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+Object.assign(window, { CsvLoader, csvRowsToSurveyData, decodeBuffer, parseCSVText });
+  </script>
+
+  <!-- ===== 単体分析タブ ===== -->
+  <script type="text/babel">
+const GEOJSON_URL = 'https://raw.githubusercontent.com/dataofjapan/land/master/japan.geojson';
+let _geoJsonPromise = null;
+function loadJapanGeoJson() {
+  if (!_geoJsonPromise) {
+    _geoJsonPromise = fetch(GEOJSON_URL)
+      .then(r => { if (!r.ok) throw new Error('HTTP '+r.status); return r.json(); })
+      .catch(e => { _geoJsonPromise = null; throw e; });
+  }
+  return _geoJsonPromise;
+}
+
+function detectPrefKey(geojson) {
+  const prefSet = new Set(PREFECTURES);
+  for (const feature of geojson.features.slice(0,10)) {
+    for (const [k,v] of Object.entries(feature.properties||{})) {
+      if (typeof v==='string' && prefSet.has(v)) return k;
+    }
+  }
+  return 'nam_ja';
+}
+
+function buildDisplayPrefScores(data) {
+  const pref = data.prefectureScores;
+  if (pref && Object.keys(pref).length >= 10) return pref;
+  const result = {};
+  const offs = [-0.1,0,0.1,-0.2,0,0.1,-0.1,0,0.1,0.2];
+  REGIONS.forEach((region, ri) => {
+    const base = data.regionScores[ri]||4.0;
+    (REGION_PREF_MAP[region]||[]).forEach((p,pi) => {
+      result[p] = Math.round(Math.min(5,Math.max(1,base+offs[pi%offs.length]))*10)/10;
+    });
+  });
+  return result;
+}
+
+const DEFAULT_GF = { visibleQuestions:[0,1,2,3,4,5,6,7], visibleRegions:REGIONS.slice(), greenThreshold:4.2, yellowThreshold:3.8, visibleKpis:['totalResponses','responseRate','avgSatisfaction','nps'] };
+
+function TabSingle({ surveyId, region, globalFilter }) {
+  const data = SURVEY_SCORES[surveyId];
+  const prevId = SURVEYS[SURVEYS.findIndex(s => s.id===surveyId)+1]?.id;
+  const delta = prevId ? getSurveyDelta(surveyId, prevId) : null;
+  const [geoState, setGeoState] = React.useState('idle');
+  const gf = globalFilter || DEFAULT_GF;
+  const gfKey = JSON.stringify(gf);
+
+  const ALL_SHORT_Q = ['施設環境','スタッフ対応','プログラム','安全管理','保護者連携','地域連携','成長支援','情報共有'];
+  const fIdx = gf.visibleQuestions;
+  const fQuestions = QUESTIONS.filter((_,i) => fIdx.includes(i));
+  const fShortQ   = ALL_SHORT_Q.filter((_,i) => fIdx.includes(i));
+  const fScores   = data ? data.questionScores.filter((_,i) => fIdx.includes(i)) : [];
+  const fHeatmap  = data ? data.heatmap.filter((_,i) => fIdx.includes(i)).map(row => row.filter((_,j) => fIdx.includes(j))) : [];
+  const fRegions  = REGIONS.filter(r => gf.visibleRegions.includes(r));
+  const fRegScores = data ? REGIONS.map((r,i) => ({ r, s:data.regionScores[i] })).filter(({r}) => gf.visibleRegions.includes(r)).map(({s}) => s) : [];
+  const colorOf   = s => s >= gf.greenThreshold ? COLORS.green : s >= gf.yellowThreshold ? COLORS.yellow : COLORS.orange;
+
+  // 横棒グラフ
+  React.useEffect(() => {
+    if (!data) return;
+    const items = fScores.map((s,i) => ({ q:fQuestions[i], s })).sort((a,b) => a.s-b.s);
+    Plotly.newPlot('chart-hbar', [{
+      type:'bar', orientation:'h',
+      x:items.map(d=>d.s), y:items.map(d=>d.q),
+      marker:{ color:items.map(d=>colorOf(d.s)) },
+      text:items.map(d=>d.s.toFixed(1)), textposition:'outside',
+      hovertemplate:'%{y}: <b>%{x}</b><extra></extra>',
+    }], { ...commonLayout, xaxis:{range:[0,5.2],tickfont:{size:11},gridcolor:'#F0F0F0',dtick:1}, yaxis:{tickfont:{size:11},automargin:true}, margin:{t:16,r:72,b:32,l:140}, height:Math.max(180, fScores.length*36) }, plotConfig);
+  }, [surveyId, gfKey]);
+
+  // レーダーチャート
+  React.useEffect(() => {
+    if (!data || fScores.length < 3) return;
+    Plotly.newPlot('chart-radar', [{
+      type:'scatterpolar', r:[...fScores, fScores[0]],
+      theta:[...fShortQ, fShortQ[0]], fill:'toself',
+      fillcolor:COLORS.green+'44', line:{color:COLORS.green,width:2},
+      name:SURVEYS.find(s=>s.id===surveyId)?.label,
+    }], { ...commonLayout, polar:{radialaxis:{visible:true,range:[0,5],tickfont:{size:10}},angularaxis:{tickfont:{size:10}}}, margin:{t:40,r:56,b:40,l:56}, height:280, showlegend:false }, plotConfig);
+  }, [surveyId, gfKey]);
+
+  // ヒートマップ
+  React.useEffect(() => {
+    if (!data || fHeatmap.length < 2) return;
+    Plotly.newPlot('chart-heatmap', [{
+      type:'heatmap', z:fHeatmap, x:fShortQ, y:fShortQ,
+      colorscale:[[0,'#FFFFFF'],[0.5,COLORS.green+'88'],[1,COLORS.green]],
+      showscale:true, text:fHeatmap.map(row=>row.map(v=>v.toFixed(2))),
+      texttemplate:'%{text}', textfont:{size:10},
+      hovertemplate:'%{x} × %{y}<br>相関: <b>%{z:.2f}</b><extra></extra>',
+    }], { ...commonLayout, margin:{t:16,r:80,b:110,l:100}, height:320, xaxis:{tickangle:-30,tickfont:{size:10}}, yaxis:{tickfont:{size:10},automargin:true} }, plotConfig);
+  }, [surveyId, gfKey]);
+
+  // 地域別スコア
+  React.useEffect(() => {
+    if (!data || fRegions.length === 0) return;
+    Plotly.newPlot('chart-region', [{
+      type:'bar', x:fRegions, y:fRegScores,
+      marker:{color:fRegScores.map(s=>colorOf(s))},
+      text:fRegScores.map(s=>s.toFixed(1)), textposition:'outside',
+      hovertemplate:'%{x}: <b>%{y}</b><extra></extra>',
+    }], { ...commonLayout, yaxis:{range:[0,5.2],gridcolor:'#F0F0F0',dtick:1,tickfont:{size:11}}, xaxis:{tickfont:{size:11}}, margin:{t:16,r:16,b:40,l:40}, height:220 }, plotConfig);
+  }, [surveyId, gfKey]);
+
+  // コロプレスマップ
+  React.useEffect(() => {
+    if (!data) return;
+    setGeoState('loading');
+    loadJapanGeoJson().then(geojson => {
+      setGeoState('ready');
+      const nameKey = detectPrefKey(geojson);
+      const prefScores = buildDisplayPrefScores(data);
+      const locations = [], zValues = [];
+      for (const feature of geojson.features) {
+        const name = feature.properties[nameKey];
+        if (name && prefScores[name] != null && gf.visibleRegions.some(r => (REGION_PREF_MAP[r]||[]).includes(name))) {
+          locations.push(name); zValues.push(prefScores[name]);
+        }
+      }
+      if (locations.length === 0) return;
+      Plotly.newPlot('chart-choropleth', [{
+        type:'choropleth', geojson:geojson, featureidkey:`properties.${nameKey}`,
+        locations, z:zValues,
+        colorscale:[[0,'#FFF3CD'],[0.3,'#A8E6C4'],[0.6,COLORS.green],[1,'#0D7A75']],
+        zmin:1.0, zmax:5.0,
+        colorbar:{ title:{text:'スコア',font:{size:11}}, thickness:12, len:0.75, tickfont:{size:10}, x:1.01 },
+        marker:{ line:{color:'#FFFFFF',width:0.8} },
+        hovertemplate:'<b>%{location}</b><br>スコア: %{z:.2f}<extra></extra>',
+      }], {
+        geo:{ fitbounds:'geojson', showcoastlines:true, coastlinecolor:'#D1D5DB', showland:true, landcolor:'#F0F4FF', showocean:false, showlakes:false, bgcolor:'#FFFFFF', showframe:false },
+        paper_bgcolor:'#FFFFFF', margin:{t:0,r:40,b:0,l:0}, height:360, font:commonLayout.font,
+      }, plotConfig);
+    }).catch(() => setGeoState('error'));
+  }, [surveyId, gfKey]);
+
+  if (!data) return <div style={{ padding:40, textAlign:'center', color:COLORS.sub }}>データがありません</div>;
+
+  const KPI_DEFS = [
+    { id:'totalResponses', label:'総回答数',  value:data.totalResponses.toLocaleString(), unit:'件',   delta:delta?.totalResponses, accent:COLORS.green },
+    { id:'responseRate',   label:'回答率',    value:data.responseRate,                    unit:'%',    delta:delta?.responseRate,   accent:COLORS.yellow },
+    { id:'avgSatisfaction',label:'満足度平均', value:data.avgSatisfaction,                unit:'/ 5.0',delta:delta?.avgSatisfaction,accent:COLORS.green },
+    { id:'nps',            label:'NPS',       value:data.nps,                             unit:'pt',   delta:delta?.nps,            accent:COLORS.orange },
+  ];
+  const visibleKpis = KPI_DEFS.filter(k => gf.visibleKpis.includes(k.id));
+
+  return (
+    <div style={{ display:'flex', flexDirection:'column', gap:16 }}>
+      {visibleKpis.length > 0 && (
+        <div data-chart-id="single-kpi" style={{ display:'flex', gap:16 }}>
+          {visibleKpis.map(k => (
+            <KpiCard key={k.id} label={k.label} value={k.value} unit={k.unit} delta={k.delta} accent={k.accent} />
+          ))}
+        </div>
+      )}
+      <div style={{ display:'grid', gridTemplateColumns:'8fr 4fr', gap:16 }}>
+        <ChartCard chartId="single-hbar" title="設問別スコアランキング"><div id="chart-hbar"></div></ChartCard>
+        <ChartCard chartId="single-radar" title="評価レーダー">
+          {fScores.length >= 3 ? <div id="chart-radar"></div> : <div style={{ padding:24, textAlign:'center', color:COLORS.sub, fontSize:12 }}>設問を3つ以上選択してください</div>}
+        </ChartCard>
+      </div>
+      <div style={{ display:'grid', gridTemplateColumns:'6fr 6fr', gap:16 }}>
+        <ChartCard chartId="single-heatmap" title="設問間相関ヒートマップ">
+          {fHeatmap.length >= 2 ? <div id="chart-heatmap"></div> : <div style={{ padding:24, textAlign:'center', color:COLORS.sub, fontSize:12 }}>設問を2つ以上選択してください</div>}
+        </ChartCard>
+        <ChartCard chartId="single-region" title="地域別平均スコア"><div id="chart-region"></div></ChartCard>
+      </div>
+      <ChartCard chartId="single-choropleth" title="都道府県別スコアマップ">
+        {geoState === 'error' ? (
+          <div style={{ height:100, display:'flex', alignItems:'center', justifyContent:'center', color:COLORS.sub, fontSize:13, gap:8 }}>
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="7" stroke={COLORS.orange} strokeWidth="1.5"/><path d="M8 5v4M8 11v.5" stroke={COLORS.orange} strokeWidth="1.5" strokeLinecap="round"/></svg>
+            地図データの読み込みに失敗しました（インターネット接続を確認してください）
+          </div>
+        ) : (
+          <>
+            <div style={{ position:'relative' }}>
+              {geoState === 'loading' && (
+                <div style={{ position:'absolute', top:0, left:0, right:0, minHeight:80, display:'flex', alignItems:'center', justifyContent:'center', background:'rgba(255,255,255,0.85)', fontSize:12, color:COLORS.sub, zIndex:2, borderRadius:6 }}>地図データを読み込み中…</div>
+              )}
+              <div id="chart-choropleth"></div>
+            </div>
+            <div style={{ marginTop:6, fontSize:11, color:COLORS.sub }}>※ 都道府県データが未入力の場合は地域スコアから自動補完しています</div>
+          </>
+        )}
+      </ChartCard>
+    </div>
+  );
+}
+Object.assign(window, { DEFAULT_GF, TabSingle });
+  </script>
+
+  <!-- ===== 比較分析タブ ===== -->
+  <script type="text/babel">
+function TabCompare({ surveyIdA, surveyIdB, globalFilter }) {
+  const dataA = SURVEY_SCORES[surveyIdA], dataB = SURVEY_SCORES[surveyIdB];
+  const labelA = SURVEYS.find(s=>s.id===surveyIdA)?.label||surveyIdA;
+  const labelB = SURVEYS.find(s=>s.id===surveyIdB)?.label||surveyIdB;
+  const gf = globalFilter || DEFAULT_GF;
+  const gfKey = JSON.stringify(gf);
+
+  const ALL_SHORT_Q = ['施設環境','スタッフ対応','プログラム','安全管理','保護者連携','地域連携','成長支援','情報共有'];
+  const fIdx    = gf.visibleQuestions;
+  const fQ      = QUESTIONS.filter((_,i) => fIdx.includes(i));
+  const fShortQ = ALL_SHORT_Q.filter((_,i) => fIdx.includes(i));
+  const fScoresA = dataA ? dataA.questionScores.filter((_,i) => fIdx.includes(i)) : [];
+  const fScoresB = dataB ? dataB.questionScores.filter((_,i) => fIdx.includes(i)) : [];
+
+  React.useEffect(() => {
+    if (!dataA||!dataB) return;
+    Plotly.newPlot('chart-compare-bar', [
+      { type:'bar', orientation:'h', name:labelA, x:fScoresA, y:fQ, marker:{color:COLORS.green}, hovertemplate:`%{y}<br>${labelA}: <b>%{x}</b><extra></extra>` },
+      { type:'bar', orientation:'h', name:labelB, x:fScoresB, y:fQ, marker:{color:COLORS.orange}, hovertemplate:`%{y}<br>${labelB}: <b>%{x}</b><extra></extra>` },
+    ], { ...commonLayout, barmode:'group', xaxis:{range:[0,5.4],tickfont:{size:11},gridcolor:'#F0F0F0',dtick:1}, yaxis:{tickfont:{size:11},automargin:true}, margin:{t:24,r:72,b:32,l:150}, height:Math.max(200, fQ.length*42), legend:{orientation:'h',y:-0.12,x:0,font:{size:11}} }, plotConfig);
+  }, [surveyIdA, surveyIdB, gfKey]);
+
+  React.useEffect(() => {
+    if (!dataA||!dataB) return;
+    const diffs = fScoresA.map((s,i) => parseFloat((s - fScoresB[i]).toFixed(2)));
+    Plotly.newPlot('chart-diff', [{
+      type:'bar', orientation:'h', x:diffs, y:fQ,
+      marker:{color:diffs.map(d=>d>=0?COLORS.green:COLORS.orange)},
+      text:diffs.map(d=>(d>=0?'+':'')+d), textposition:'outside',
+      hovertemplate:'%{y}<br>差分: <b>%{x:+.2f}</b><extra></extra>',
+    }], { ...commonLayout, xaxis:{tickfont:{size:11},gridcolor:'#F0F0F0',zeroline:true,zerolinecolor:COLORS.border,zerolinewidth:2}, yaxis:{tickfont:{size:11},automargin:true}, margin:{t:24,r:60,b:32,l:150}, height:Math.max(200, fQ.length*42), shapes:[{type:'line',x0:0,x1:0,y0:-0.5,y1:fQ.length-0.5,line:{color:COLORS.border,width:1.5,dash:'dot'}}] }, plotConfig);
+  }, [surveyIdA, surveyIdB, gfKey]);
+
+  React.useEffect(() => {
+    if (!dataA||!dataB||fScoresA.length < 3) return;
+    Plotly.newPlot('chart-radar-compare', [
+      { type:'scatterpolar', r:[...fScoresA,fScoresA[0]], theta:[...fShortQ,fShortQ[0]], fill:'toself', fillcolor:COLORS.green+'33', line:{color:COLORS.green,width:2}, name:labelA },
+      { type:'scatterpolar', r:[...fScoresB,fScoresB[0]], theta:[...fShortQ,fShortQ[0]], fill:'toself', fillcolor:COLORS.orange+'33', line:{color:COLORS.orange,width:2,dash:'dot'}, name:labelB },
+    ], { ...commonLayout, polar:{radialaxis:{visible:true,range:[0,5],tickfont:{size:10}},angularaxis:{tickfont:{size:10}}}, margin:{t:16,r:16,b:16,l:16}, height:300, legend:{orientation:'h',y:-0.1,font:{size:11}}, showlegend:true }, plotConfig);
+  }, [surveyIdA, surveyIdB, gfKey]);
+
+  const KPI_ALL = [
+    { id:'totalResponses', label:'総回答数', a:dataA?.totalResponses, b:dataB?.totalResponses, unit:'件' },
+    { id:'responseRate',   label:'回答率',   a:dataA?.responseRate,   b:dataB?.responseRate,   unit:'%' },
+    { id:'avgSatisfaction',label:'満足度平均',a:dataA?.avgSatisfaction,b:dataB?.avgSatisfaction,unit:'/ 5.0' },
+    { id:'nps',            label:'NPS',      a:dataA?.nps,            b:dataB?.nps,            unit:'pt' },
+  ];
+  const kpis = KPI_ALL.filter(k => gf.visibleKpis.includes(k.id));
+
+  return (
+    <div style={{ display:'flex', flexDirection:'column', gap:16 }}>
+      {kpis.length > 0 && (
+        <div data-chart-id="compare-kpi" style={{ display:'flex', gap:16 }}>
+          {kpis.map(k => {
+            const diff = k.a!==undefined&&k.b!==undefined ? parseFloat((k.a-k.b).toFixed(2)) : null;
+            const isPos = diff >= 0;
+            return (
+              <div key={k.label} style={{ flex:1, background:COLORS.card, border:`1px solid ${COLORS.border}`, borderRadius:8, padding:16, boxShadow:'0 1px 3px rgba(0,0,0,0.08)' }}>
+                <div style={{ fontSize:12, color:COLORS.sub, marginBottom:6 }}>{k.label}</div>
+                <div style={{ display:'flex', gap:12, alignItems:'flex-end' }}>
+                  <div><div style={{ fontSize:10, color:COLORS.green, marginBottom:2 }}>{labelA}</div><div style={{ fontSize:26, fontWeight:700, color:COLORS.text }}>{k.a}<span style={{ fontSize:12, marginLeft:2 }}>{k.unit}</span></div></div>
+                  <div style={{ fontSize:18, color:COLORS.border, paddingBottom:4 }}>vs</div>
+                  <div><div style={{ fontSize:10, color:COLORS.orange, marginBottom:2 }}>{labelB}</div><div style={{ fontSize:26, fontWeight:700, color:COLORS.text }}>{k.b}<span style={{ fontSize:12, marginLeft:2 }}>{k.unit}</span></div></div>
+                  {diff !== null && <div style={{ marginLeft:'auto', fontSize:13, fontWeight:600, color:isPos?COLORS.green:COLORS.orange }}>{isPos?'▲+':'▼'}{diff}{k.unit}</div>}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+      <div style={{ display:'grid', gridTemplateColumns:'7fr 5fr', gap:16 }}>
+        <ChartCard chartId="compare-bar" title="設問別スコア比較"><div id="chart-compare-bar"></div></ChartCard>
+        <ChartCard chartId="compare-radar" title="レーダー重ね合わせ">
+          {fScoresA.length >= 3 ? <div id="chart-radar-compare"></div> : <div style={{ padding:24, textAlign:'center', color:COLORS.sub, fontSize:12 }}>設問を3つ以上選択してください</div>}
+        </ChartCard>
+      </div>
+      <ChartCard chartId="compare-diff" title={`差分分析（${labelA} − ${labelB}）`}>
+        <div style={{ fontSize:12, color:COLORS.sub, marginBottom:8 }}>
+          <span style={{ display:'inline-flex', alignItems:'center', gap:4, marginRight:12 }}><span style={{ width:12, height:12, background:COLORS.green, display:'inline-block', borderRadius:2 }}></span>改善</span>
+          <span style={{ display:'inline-flex', alignItems:'center', gap:4 }}><span style={{ width:12, height:12, background:COLORS.orange, display:'inline-block', borderRadius:2 }}></span>低下</span>
+        </div>
+        <div id="chart-diff"></div>
+      </ChartCard>
+    </div>
+  );
+}
+Object.assign(window, { TabCompare });
+  </script>
+
+  <!-- ===== 定性分析タブ ===== -->
+  <script type="text/babel">
+function TabQualitative({ surveyId }) {
+  const data = SURVEY_SCORES[surveyId];
+  const networkRef = React.useRef(null);
+  const networkInstance = React.useRef(null);
+  const [selectedWord, setSelectedWord] = React.useState(null);
+  const [selectedNode, setSelectedNode] = React.useState(null);
+
+  React.useEffect(() => {
+    if (!data) return;
+    let rafId;
+    function draw() {
+      const canvas = document.getElementById('wordcloud-canvas');
+      if (!canvas) return;
+      const W = canvas.parentElement ? (canvas.parentElement.clientWidth || 0) : 0;
+      if (W === 0) { rafId = requestAnimationFrame(draw); return; }
+      const ctx = canvas.getContext('2d');
+      const H = 320;
+      canvas.width = W; canvas.height = H;
+      ctx.clearRect(0,0,W,H);
+      const wordColors = [COLORS.green,'#1A9A94',COLORS.yellow,'#E5A800',COLORS.orange,'#6B7280'];
+      const words = data.words, maxCount = words[0][1];
+      const placed = [];
+      function overlaps(x,y,w,h) { for (const p of placed) if (x<p.x+p.w&&x+w>p.x&&y<p.y+p.h&&y+h>p.y) return true; return false; }
+      words.forEach(([word,count],i) => {
+        const size = Math.round(12+(count/maxCount)*40);
+        ctx.font = `${size<18?400:700} ${size}px 'BIZ UDPGothic',sans-serif`;
+        const tw = ctx.measureText(word).width;
+        const color = wordColors[i%wordColors.length];
+        for (let attempt=0; attempt<120; attempt++) {
+          const angle=attempt*0.4, r=attempt*3.5;
+          const cx=W/2+r*Math.cos(angle)-tw/2, cy=H/2+r*Math.sin(angle)*0.6+size/2;
+          if (cx<4||cx+tw>W-4||cy-size<4||cy>H-4) continue;
+          if (!overlaps(cx,cy-size,tw,size+4)) {
+            ctx.fillStyle=color; ctx.fillText(word,cx,cy);
+            placed.push({x:cx,y:cy-size,w:tw,h:size+4,word,count,cx,cy,size}); break;
+          }
+        }
+      });
+      canvas._wordData = placed;
+    }
+    rafId = requestAnimationFrame(draw);
+    return () => { if (rafId) cancelAnimationFrame(rafId); };
+  }, [surveyId]);
+
+  React.useEffect(() => {
+    const canvas = document.getElementById('wordcloud-canvas');
+    if (!canvas) return;
+    function handleClick(e) {
+      const rect=canvas.getBoundingClientRect();
+      const mx=(e.clientX-rect.left)*(canvas.width/rect.width);
+      const my=(e.clientY-rect.top)*(canvas.height/rect.height);
+      if (!canvas._wordData) return;
+      for (const p of canvas._wordData) if (mx>=p.x&&mx<=p.x+p.w&&my>=p.y&&my<=p.y+p.h) { setSelectedWord(p); return; }
+      setSelectedWord(null);
+    }
+    canvas.addEventListener('click',handleClick);
+    return () => canvas.removeEventListener('click',handleClick);
+  }, [surveyId]);
+
+  React.useEffect(() => {
+    if (!data||!networkRef.current||typeof vis==='undefined') return;
+    if (networkInstance.current) { networkInstance.current.destroy(); networkInstance.current=null; }
+    if (!data.cooccurrence||data.cooccurrence.nodes.length===0) return;
+    const nodes = new vis.DataSet(data.cooccurrence.nodes.map(n => ({
+      id:n.id, label:n.label, size:n.size,
+      color:{background:COLORS.green,border:'#1A9A94',highlight:{background:COLORS.yellow,border:'#E5A800'}},
+      font:{color:'#1F2937',size:13,face:"'BIZ UDPGothic',sans-serif",bold:true},
+      borderWidth:2, shape:'dot',
+    })));
+    const edges = new vis.DataSet(data.cooccurrence.edges.map(e => ({
+      from:e.from, to:e.to, width:e.value,
+      color:{color:COLORS.border,highlight:COLORS.yellow}, smooth:{type:'continuous'},
+    })));
+    const net = new vis.Network(networkRef.current, {nodes,edges}, {
+      physics:{barnesHut:{gravitationalConstant:-3000,springLength:100},stabilization:{iterations:150}},
+      interaction:{hover:true,tooltipDelay:200},
+      nodes:{scaling:{min:10,max:35}}, edges:{scaling:{min:1,max:6}},
+    });
+    net.on('click', params => {
+      if (params.nodes.length>0) setSelectedNode(data.cooccurrence.nodes.find(n=>n.id===params.nodes[0]));
+      else setSelectedNode(null);
+    });
+    networkInstance.current = net;
+    return () => { if (networkInstance.current) networkInstance.current.destroy(); };
+  }, [surveyId]);
+
+  if (!data) return <div style={{ padding:40, textAlign:'center', color:COLORS.sub }}>データがありません</div>;
+
+  return (
+    <div style={{ display:'flex', flexDirection:'column', gap:16 }}>
+      <ChartCard chartId="qual-wordcloud" title="頻出語ワードクラウド（自由記述）">
+        <div style={{ position:'relative' }}>
+          <canvas id="wordcloud-canvas" style={{ width:'100%', height:320, cursor:'pointer', display:'block' }}></canvas>
+          {selectedWord && (
+            <div style={{ position:'absolute', bottom:8, left:8, background:COLORS.text, color:'#FFF', borderRadius:6, padding:'6px 12px', fontSize:12, pointerEvents:'none' }}>
+              <strong>{selectedWord.word}</strong> — 出現回数: {selectedWord.count}件
+            </div>
+          )}
+        </div>
+        {data.words.length > 0 && (
+          <div style={{ marginTop:10, display:'flex', gap:8, flexWrap:'wrap' }}>
+            {data.words.slice(0,10).map(([w,c]) => (
+              <span key={w} style={{ fontSize:11, background:COLORS.bg, border:`1px solid ${COLORS.border}`, borderRadius:4, padding:'2px 8px', color:COLORS.sub }}>{w} <strong style={{ color:COLORS.text }}>{c}</strong></span>
+            ))}
+          </div>
+        )}
+      </ChartCard>
+      <ChartCard chartId="qual-cooccurrence" title="共起ネットワーク図（自由記述キーワード関係性）">
+        {(!data.cooccurrence||data.cooccurrence.nodes.length===0) ? (
+          <div style={{ padding:32, textAlign:'center', color:COLORS.sub, fontSize:13 }}>共起データがありません（CSVにword行を追加すると自動生成されます）</div>
+        ) : (
+          <div style={{ display:'grid', gridTemplateColumns:'1fr 280px', gap:16 }}>
+            <div ref={networkRef} style={{ height:400, border:`1px solid ${COLORS.border}`, borderRadius:6, background:COLORS.bg }}></div>
+            <div style={{ display:'flex', flexDirection:'column', gap:10 }}>
+              <div style={{ fontSize:12, color:COLORS.sub, lineHeight:1.6 }}>
+                <p style={{ margin:'0 0 8px', fontWeight:600, color:COLORS.text }}>操作方法</p>
+                <p style={{ margin:'0 0 4px' }}>• ノードをクリック：詳細を確認</p>
+                <p style={{ margin:'0 0 4px' }}>• ドラッグ：ノードを移動</p>
+                <p style={{ margin:'0 0 4px' }}>• スクロール：ズームイン・アウト</p>
+              </div>
+              <div style={{ borderTop:`1px solid ${COLORS.border}`, paddingTop:10 }}>
+                <div style={{ fontSize:12, color:COLORS.sub, marginBottom:8 }}>凡例</div>
+                <div style={{ display:'flex', alignItems:'center', gap:6, fontSize:12, marginBottom:6 }}><div style={{ width:14, height:14, borderRadius:'50%', background:COLORS.green }}></div><span>キーワードノード（大きさ＝重要度）</span></div>
+                <div style={{ display:'flex', alignItems:'center', gap:6, fontSize:12 }}><div style={{ width:24, height:3, background:COLORS.border }}></div><span>共起エッジ（太さ＝共起強度）</span></div>
+              </div>
+              {selectedNode && (
+                <div style={{ marginTop:8, background:COLORS.bg, border:`1px solid ${COLORS.border}`, borderRadius:6, padding:'10px 12px' }}>
+                  <div style={{ fontSize:13, fontWeight:600, color:COLORS.text, marginBottom:4 }}>{selectedNode.label}</div>
+                  <div style={{ fontSize:12, color:COLORS.sub }}>重要度スコア: {selectedNode.size}</div>
+                  <div style={{ fontSize:12, color:COLORS.sub, marginTop:2 }}>
+                    共起語: {data.cooccurrence.edges.filter(e=>e.from===selectedNode.id||e.to===selectedNode.id).map(e => { const oid=e.from===selectedNode.id?e.to:e.from; return data.cooccurrence.nodes.find(n=>n.id===oid)?.label; }).filter(Boolean).join('、')}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </ChartCard>
+    </div>
+  );
+}
+Object.assign(window, { TabQualitative });
+  </script>
+
+  <!-- ===== メインApp ===== -->
+  <script type="text/babel">
+const TWEAK_DEFAULTS = /*EDITMODE-BEGIN*/{"bgColor":"#F5F7FA","showGrid":true,"defaultTab":"single"}/*EDITMODE-END*/;
+
+function App() {
+  const [activeTab, setActiveTab] = React.useState('single');
+  const [surveyId, setSurveyId] = React.useState('S2024Q4');
+  const [compareIdA, setCompareIdA] = React.useState('S2024Q4');
+  const [compareIdB, setCompareIdB] = React.useState('S2024Q3');
+  const [region, setRegion] = React.useState('all');
+  const [tweaks, setTweak] = useTweaks(TWEAK_DEFAULTS);
+  const [showCsvLoader, setShowCsvLoader] = React.useState(false);
+  const [csvFileCount, setCsvFileCount] = React.useState(0);
+  const [, forceUpdate] = React.useReducer(x => x+1, 0);
+  // グローバルフィルター
+  const [globalFilter, setGlobalFilter] = React.useState(DEFAULT_GF);
+  const [showGlobalFilter, setShowGlobalFilter] = React.useState(false);
+  // PDF出力設定
+  const [showPdfSettings, setShowPdfSettings] = React.useState(false);
+
+  const filterActive = globalFilter.visibleQuestions.length < 8
+    || globalFilter.visibleRegions.length < REGIONS.length
+    || globalFilter.greenThreshold !== 4.2 || globalFilter.yellowThreshold !== 3.8
+    || globalFilter.visibleKpis.length < 4;
+
+  const tabs = [{ id:'single', label:'単体分析' },{ id:'compare', label:'比較分析' },{ id:'qualitative', label:'定性分析' }];
+  const surveyOptions = SURVEYS.map(s => ({ value:s.id, label:s.label }));
+  const regionOptions = [{ value:'all', label:'全国' }, ...REGIONS.map(r => ({ value:r, label:r }))];
+
+  function handleCsvLoad(results) {
+    results.forEach(({ surveyEntry, scoreEntry }) => {
+      const idx = SURVEYS.findIndex(s => s.id===surveyEntry.id);
+      if (idx >= 0) SURVEYS[idx] = surveyEntry; else SURVEYS.unshift(surveyEntry);
+      SURVEY_SCORES[surveyEntry.id] = scoreEntry;
+    });
+    setCsvFileCount(prev => prev + results.length);
+    if (results.length > 0) {
+      setSurveyId(results[0].surveyEntry.id);
+      setCompareIdA(results[0].surveyEntry.id);
+      if (results.length > 1) setCompareIdB(results[1].surveyEntry.id);
+    }
+    forceUpdate();
+  }
+
+  // フィルターボタン共通スタイル
+  const toolBtn = (active) => ({
+    height:36, padding:'0 13px', borderRadius:6, cursor:'pointer', transition:'all 0.15s',
+    border:`1px solid ${active ? COLORS.green : COLORS.border}`,
+    background: active ? COLORS.green+'0D' : '#FFF',
+    color: active ? COLORS.green : COLORS.text,
+    fontSize:13, display:'flex', alignItems:'center', gap:6, fontWeight: active ? 600 : 500,
+    position:'relative',
+  });
+
+  return (
+    <div style={{ display:'flex', flexDirection:'column', minHeight:'100vh', background:tweaks.bgColor }}>
+      <header style={{ height:56, background:'#FFF', borderBottom:`1px solid ${COLORS.border}`, display:'flex', alignItems:'center', justifyContent:'space-between', padding:'0 24px', flexShrink:0, position:'sticky', top:0, zIndex:100 }}>
+        <div style={{ display:'flex', alignItems:'center', gap:10 }}>
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" style={{ flexShrink:0 }}>
+            <rect x="3" y="7" width="10" height="8" rx="1.5" fill={COLORS.red}/>
+            <path d="M5 7V5a3 3 0 016 0v2" stroke={COLORS.red} strokeWidth="1.5" fill="none" strokeLinecap="round"/>
+            <circle cx="8" cy="11" r="1.2" fill="#FFF"/>
+          </svg>
+          <h1 style={{ fontSize:20, fontWeight:700, color:COLORS.text, margin:0 }}>アンケート分析ダッシュボード</h1>
+        </div>
+        <LogoMark />
+      </header>
+
+      {/* タブナビ */}
+      <div data-no-print style={{ background:'#FFF', borderBottom:`1px solid ${COLORS.border}`, padding:'0 24px', display:'flex', gap:0, flexShrink:0 }}>
+        {tabs.map(t => (
+          <button key={t.id} onClick={() => setActiveTab(t.id)} style={{
+            height:40, padding:'0 20px', border:'none', background:'none',
+            borderBottom:`3px solid ${activeTab===t.id ? COLORS.green : 'transparent'}`,
+            color:activeTab===t.id ? COLORS.green : COLORS.sub,
+            fontSize:14, fontWeight:activeTab===t.id ? 600 : 400, cursor:'pointer', transition:'all 0.15s',
+          }}>{t.label}</button>
+        ))}
+      </div>
+
+      {/* フィルターバー */}
+      <div data-no-print style={{ height:'auto', minHeight:48, background:COLORS.bg, borderBottom:`1px solid ${COLORS.border}`, display:'flex', alignItems:'center', justifyContent:'space-between', padding:'0 24px', gap:12, flexWrap:'wrap', flexShrink:0 }}>
+        <div style={{ display:'flex', alignItems:'center', gap:10, flexWrap:'wrap', padding:'6px 0' }}>
+          {activeTab==='single' && <><PeriodPresets value={surveyId} onChange={setSurveyId} /><FilterSelect label="地域" value={region} onChange={setRegion} options={regionOptions} /></>}
+          {activeTab==='compare' && <><FilterSelect label="比較元" value={compareIdA} onChange={setCompareIdA} options={surveyOptions} /><span style={{ fontSize:12, color:COLORS.sub }}>vs</span><FilterSelect label="比較先" value={compareIdB} onChange={setCompareIdB} options={surveyOptions} /></>}
+          {activeTab==='qualitative' && <PeriodPresets value={surveyId} onChange={setSurveyId} />}
+        </div>
+        <div style={{ display:'flex', alignItems:'center', gap:8 }}>
+          <span title="この機能はβ版です。内容・仕様は予告なく変更される場合があります。" style={{ background:COLORS.yellow, color:COLORS.text, fontSize:11, fontWeight:700, borderRadius:4, padding:'2px 8px', cursor:'default' }}>β版</span>
+
+          {/* グローバルフィルターボタン */}
+          <button onClick={() => setShowGlobalFilter(v => !v)} style={toolBtn(showGlobalFilter || filterActive)}>
+            <svg width="13" height="13" viewBox="0 0 13 13" fill="none">
+              <path d="M1 3h11M3 6.5h7M5 10h3" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"/>
+            </svg>
+            フィルター
+            {filterActive && (
+              <span style={{ position:'absolute', top:-5, right:-5, width:16, height:16, background:COLORS.orange, color:'#FFF', borderRadius:'50%', fontSize:9, fontWeight:700, display:'flex', alignItems:'center', justifyContent:'center' }}>!</span>
+            )}
+          </button>
+
+          {/* CSVインポートボタン */}
+          <button onClick={() => setShowCsvLoader(true)} style={{ ...toolBtn(false), position:'relative' }}
+            onMouseEnter={e => { e.currentTarget.style.borderColor=COLORS.green; e.currentTarget.style.color=COLORS.green; }}
+            onMouseLeave={e => { e.currentTarget.style.borderColor=COLORS.border; e.currentTarget.style.color=COLORS.text; }}>
+            <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
+              <path d="M7 1v8M4 6l3 3 3-3" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round"/>
+              <path d="M2 10v1.5A.5.5 0 002.5 12h9a.5.5 0 00.5-.5V10" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round"/>
+            </svg>
+            CSVを読み込む
+            {csvFileCount > 0 && (
+              <span style={{ position:'absolute', top:-6, right:-6, width:18, height:18, background:COLORS.green, color:'#FFF', borderRadius:'50%', fontSize:10, fontWeight:700, display:'flex', alignItems:'center', justifyContent:'center' }}>{csvFileCount}</span>
+            )}
+          </button>
+
+          {/* PDF出力設定ボタン */}
+          <button onClick={() => setShowPdfSettings(true)} style={{
+            height:36, padding:'0 16px', borderRadius:6,
+            border:`1px solid ${COLORS.green}`, background:'#FFF',
+            color:COLORS.green, fontSize:13, cursor:'pointer',
+            display:'flex', alignItems:'center', gap:6, fontWeight:500, transition:'all 0.15s',
+          }}
+          onMouseEnter={e => { e.currentTarget.style.background=COLORS.green; e.currentTarget.style.color='#FFF'; }}
+          onMouseLeave={e => { e.currentTarget.style.background='#FFF'; e.currentTarget.style.color=COLORS.green; }}>
+            <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
+              <path d="M2 4h10v7H2z" stroke="currentColor" strokeWidth="1.2" fill="none" strokeLinejoin="round"/>
+              <path d="M4 4V2h6v2M4 8h6M4 10h4" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round"/>
+            </svg>
+            PDF出力
+          </button>
+        </div>
+      </div>
+
+      {/* コンテンツエリア — 全タブを常時レンダリング（PDF多タブ出力のため） */}
+      <main style={{ flex:1, padding:'20px 24px', overflow:'auto' }}>
+        <div data-tab="single" style={{ display: activeTab==='single' ? 'block' : 'none' }}>
+          <TabSingle surveyId={surveyId} region={region} globalFilter={globalFilter} />
+        </div>
+        <div data-tab="compare" style={{ display: activeTab==='compare' ? 'block' : 'none' }}>
+          <TabCompare surveyIdA={compareIdA} surveyIdB={compareIdB} globalFilter={globalFilter} />
+        </div>
+        <div data-tab="qualitative" style={{ display: activeTab==='qualitative' ? 'block' : 'none' }}>
+          <TabQualitative surveyId={surveyId} />
+        </div>
+      </main>
+
+      <footer style={{ height:36, background:'#FFF', borderTop:`1px solid ${COLORS.border}`, display:'flex', alignItems:'center', justifyContent:'flex-end', padding:'0 24px', flexShrink:0 }}>
+        <span style={{ fontSize:10 }}>
+          <span style={{ color:COLORS.red, fontWeight:700 }}>CONFIDENTIAL</span>
+          <span style={{ color:COLORS.sub }}> — © 特定非営利活動法人 放課後NPOアフタースクール</span>
+        </span>
+      </footer>
+
+      {showCsvLoader && <CsvLoader onLoad={handleCsvLoad} onClose={() => setShowCsvLoader(false)} />}
+
+      {/* グローバルフィルターパネル */}
+      {showGlobalFilter && (
+        <GlobalFilterPanel
+          filter={globalFilter}
+          onChange={setGlobalFilter}
+          onReset={() => setGlobalFilter(DEFAULT_GF)}
+          onClose={() => setShowGlobalFilter(false)}
+        />
+      )}
+
+      {/* PDF出力設定モーダル */}
+      {showPdfSettings && (
+        <PdfSettingsModal activeTab={activeTab} onClose={() => setShowPdfSettings(false)} />
+      )}
+
+      <TweaksPanel>
+        <TweakSection label="表示設定">
+          <TweakColor label="背景色" value={tweaks.bgColor} onChange={v => setTweak('bgColor',v)} />
+          <TweakToggle label="グリッド線を表示" value={tweaks.showGrid} onChange={v => setTweak('showGrid',v)} />
+        </TweakSection>
+        <TweakSection label="グラフ設定">
+          <TweakRadio label="デフォルトタブ" value={tweaks.defaultTab}
+            options={[{value:'single',label:'単体'},{value:'compare',label:'比較'},{value:'qualitative',label:'定性'}]}
+            onChange={v => setTweak('defaultTab',v)} />
+        </TweakSection>
+      </TweaksPanel>
+    </div>
+  );
+}
+
+const root = ReactDOM.createRoot(document.getElementById('root'));
+root.render(<App />);
+  </script>
+</body>
+</html>
